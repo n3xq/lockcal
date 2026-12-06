@@ -1,6 +1,8 @@
 package com.lockcal.agenda
 
+import android.content.res.Resources
 import android.graphics.*
+import android.media.ExifInterface
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -43,14 +45,45 @@ object Fonts {
 object Renderer {
     val DATE_FORMATS = listOf("EEEE, MMMM d", "EEE, MMM d", "d MMMM", "EEEE d/M", "MMM d", "EEEE")
 
-    fun loadBg(p: Prefs, maxDim: Int = 2400): Bitmap? {
+    /**
+     * Decodes the ORIGINAL image at the highest quality that is still useful for this screen:
+     * it only shrinks (by powers of two) while the result stays at least screen-sized, so it is
+     * never upscaled. EXIF rotation is applied.
+     */
+    fun loadBg(
+        p: Prefs,
+        tw: Int = Resources.getSystem().displayMetrics.widthPixels,
+        th: Int = Resources.getSystem().displayMetrics.heightPixels
+    ): Bitmap? {
         if (!p.bgFile.exists()) return null
         return try {
+            val path = p.bgFile.path
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(p.bgFile.path, o)
+            BitmapFactory.decodeFile(path, o)
+            val rot = try {
+                when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                    6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f
+                }
+            } catch (e: Exception) { 0f }
+            val swap = rot == 90f || rot == 270f
+            val rw = if (swap) o.outHeight else o.outWidth
+            val rh = if (swap) o.outWidth else o.outHeight
             var s = 1
-            while (maxOf(o.outWidth, o.outHeight) / s > maxDim) s *= 2
-            BitmapFactory.decodeFile(p.bgFile.path, BitmapFactory.Options().apply { inSampleSize = s })
+            while (rw / (s * 2) >= tw && rh / (s * 2) >= th) s *= 2
+            var bmp: Bitmap? = null
+            while (bmp == null && s <= 64) {
+                bmp = try {
+                    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+                        inSampleSize = s
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    })
+                } catch (e: OutOfMemoryError) { null }
+                if (bmp == null) s *= 2
+            }
+            if (bmp != null && rot != 0f) {
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+            }
+            bmp
         } catch (e: Throwable) { null }
     }
 
@@ -74,7 +107,7 @@ object Renderer {
             val s = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
             val dw = bg.width * s
             val dh = bg.height * s
-            cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+            cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG))
         }
         cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
 

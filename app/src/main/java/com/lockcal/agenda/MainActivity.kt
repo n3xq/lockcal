@@ -269,7 +269,7 @@ class MainActivity : Activity() {
             val pw = dm.widthPixels / 2
             val ph = dm.heightPixels / 2
             val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
-            if (previewBg == null) previewBg = Renderer.loadBg(prefs, 1200)
+            if (previewBg == null) previewBg = Renderer.loadBg(prefs, pw, ph)
             val cache = GCal.loadCache(this)
             val list = if (cache.isEmpty()) GCal.sample() else cache
             Renderer.draw(Canvas(bmp), pw, ph, previewBg, GCal.expand(list, prefs.int("days"), prefs), prefs)
@@ -499,25 +499,21 @@ class MainActivity : Activity() {
         if (req != 2) return
         Thread {
             try {
+                contentResolver.openInputStream(uri)!!.use { i ->
+                    FileOutputStream(prefs.bgFile).use { o -> i.copyTo(o) }
+                }
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) }
-                var s = 1
-                while (maxOf(o.outWidth, o.outHeight) / s > 2400) s *= 2
-                var bmp = contentResolver.openInputStream(uri)!!.use {
-                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s })
-                }!!
-                val rot = try {
-                    contentResolver.openInputStream(uri)!!.use {
-                        when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-                            6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f
-                        }
-                    }
-                } catch (e: Exception) { 0f }
-                if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
-                FileOutputStream(prefs.bgFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                BitmapFactory.decodeFile(prefs.bgFile.path, o)
+                if (o.outWidth <= 0) {
+                    prefs.bgFile.delete()
+                    throw Exception("not a readable image")
+                }
                 prefs.bump("bgver")
                 previewBg = null
-                runOnUiThread { toast("Backdrop saved"); schedulePreview() }
+                runOnUiThread {
+                    toast("Backdrop saved at original quality (${o.outWidth}x${o.outHeight})")
+                    schedulePreview()
+                }
             } catch (e: Exception) {
                 runOnUiThread { toast("Could not load image: ${e.message}") }
             }

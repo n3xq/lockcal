@@ -12,13 +12,13 @@ object Stats {
 
 class Prefs(ctx: Context) {
     val sp = ctx.getSharedPreferences("lockcal", Context.MODE_PRIVATE)
-    val bgFile = File(ctx.filesDir, "bg.jpg")
+    val bgFile = File(ctx.filesDir, "bg.img")
     val fontFile = File(ctx.filesDir, "font.ttf")
 
     companion object {
         /** Defaults. Sizes are in "design pixels" for a 1185px-wide screen and scale to the real screen. */
         val DEF: Map<String, Int> = mapOf(
-            "top" to 42, "bottom" to 92, "dim" to 35, "days" to 90, "maxDay" to 0, "maxTotal" to 0,
+            "top" to 42, "bottom" to 92, "dim" to 15, "days" to 90, "maxDay" to 0, "maxTotal" to 0,
             "hSize" to 30, "tSize" to 28, "dSize" to 22,
             "pillH" to 50, "tallH" to 85, "margin" to 45, "gap" to 10, "dayGap" to 35, "hGap" to 8,
             "pillA" to 24, "corner" to 100, "whiteText" to 0, "h24" to 0, "dateFmt" to 0, "relLabel" to 0,

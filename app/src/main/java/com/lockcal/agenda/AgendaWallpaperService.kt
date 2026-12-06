@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +44,7 @@ class AgendaWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            surfaceHolder.setFormat(PixelFormat.RGBA_8888)
             prefs = Prefs(applicationContext)
             val f = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
