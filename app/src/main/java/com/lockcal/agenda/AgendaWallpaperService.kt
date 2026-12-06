@@ -14,13 +14,17 @@ import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import java.time.LocalDate
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AgendaWallpaperService : WallpaperService() {
     override fun onCreateEngine(): Engine = AgendaEngine()
 
     inner class AgendaEngine : Engine() {
         private val ui = Handler(Looper.getMainLooper())
-        private val worker = Executors.newSingleThreadExecutor()
+        private val worker = Executors.newSingleThreadExecutor() // reads cache + draws
+        private val net = Executors.newSingleThreadExecutor()    // talks to Google
+        private val queued = AtomicBoolean(false)
+        private val syncing = AtomicBoolean(false)
         private lateinit var prefs: Prefs
         @Volatile private var days: Map<LocalDate, List<Ev>> = emptyMap()
         @Volatile private var bg: Bitmap? = null
@@ -42,6 +46,7 @@ class AgendaWallpaperService : WallpaperService() {
             prefs = Prefs(applicationContext)
             val f = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_DATE_CHANGED)
                 addAction(Intent.ACTION_TIME_CHANGED)
@@ -53,25 +58,47 @@ class AgendaWallpaperService : WallpaperService() {
             reload(false, true)
         }
 
-        /** Draws from the cache immediately, then re-syncs with Google if forced or the cache is stale. */
+        /**
+         * Always redraws from the cached events first (instant), then syncs with Google
+         * if forced or if the cache is older than the chosen sync interval.
+         */
         private fun reload(force: Boolean, withBg: Boolean) {
             if (!::prefs.isInitialized) return
-            worker.execute {
-                try {
-                    val ctx = applicationContext
-                    if (withBg || bg == null) bg = Renderer.loadBg(prefs)
-                    days = GCal.expand(GCal.loadCache(ctx), prefs.days)
-                    ui.post { draw() }
-                    if (force || GCal.cacheAgeMs(ctx) > GCal.STALE_MS) {
-                        try {
-                            GCal.refresh(ctx, prefs)
-                            days = GCal.expand(GCal.loadCache(ctx), prefs.days)
-                            ui.post { draw() }
-                        } catch (e: Exception) {
-                            prefs.status = "Error: ${e.message}"
-                        }
+            val plain = !force && !withBg
+            if (plain && !queued.compareAndSet(false, true)) return
+            try {
+                worker.execute {
+                    if (plain) queued.set(false)
+                    try {
+                        if (withBg || bg == null) bg = Renderer.loadBg(prefs)
+                        rebuild()
+                        val stale = GCal.cacheAgeMs(applicationContext) >= prefs.int("syncMin") * 60_000L
+                        if (force || stale) sync()
+                    } catch (e: Exception) { }
+                }
+            } catch (e: Exception) { }
+        }
+
+        private fun rebuild() {
+            days = GCal.expand(GCal.loadCache(applicationContext), prefs.int("days"), prefs)
+            ui.post { draw() }
+        }
+
+        private fun sync() {
+            if (!syncing.compareAndSet(false, true)) return
+            try {
+                net.execute {
+                    try {
+                        GCal.refresh(applicationContext, prefs)
+                        worker.execute { rebuild() }
+                    } catch (e: Exception) {
+                        prefs.status = "Error: ${e.message}"
+                    } finally {
+                        syncing.set(false)
                     }
-                } catch (e: Exception) { }
+                }
+            } catch (e: Exception) {
+                syncing.set(false)
             }
         }
 
@@ -82,6 +109,7 @@ class AgendaWallpaperService : WallpaperService() {
                 c = h.lockCanvas() ?: return
                 val fr = h.surfaceFrame
                 Renderer.draw(c, fr.width(), fr.height(), bg, days, prefs)
+                Stats.lastDraw = System.currentTimeMillis()
             } catch (e: Exception) {
             } finally {
                 if (c != null) try { h.unlockCanvasAndPost(c) } catch (e: Exception) { }
@@ -96,6 +124,7 @@ class AgendaWallpaperService : WallpaperService() {
             try { unregisterReceiver(receiver) } catch (e: Exception) { }
             prefs.sp.unregisterOnSharedPreferenceChangeListener(spListener)
             worker.shutdown()
+            net.shutdown()
             super.onDestroy()
         }
     }

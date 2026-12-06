@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 /** One event as fetched from Google (all-day events use UTC-midnight millis, end exclusive). */
 data class Base(
     val title: String, val loc: String, val color: Int, val allDay: Boolean,
-    val startMs: Long, val endMs: Long, val icon: String
+    val startMs: Long, val endMs: Long, val calId: String, val type: String
 )
 
 /** One event on one day (multi-day events produce one Ev per day). */
@@ -39,7 +39,6 @@ data class Ev(
 data class GCalInfo(val id: String, val name: String, val color: Int, val selected: Boolean)
 
 object GCal {
-    const val STALE_MS = 10 * 60 * 1000L
     private const val API = "https://www.googleapis.com/calendar/v3"
     private const val SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 
@@ -100,22 +99,6 @@ object GCal {
         return m
     }
 
-    private fun iconFor(type: String, title: String): String {
-        val t = title.lowercase()
-        return when {
-            type == "birthday" || t.contains("birthday") -> "🎂"
-            type == "focusTime" -> "🎯"
-            type == "outOfOffice" -> "🏖️"
-            type == "workingLocation" -> "🏢"
-            Regex("flight|trip|travel|vacation").containsMatchIn(t) -> "✈️"
-            Regex("dinner|lunch|brunch|breakfast").containsMatchIn(t) -> "🍽️"
-            Regex("gym|workout").containsMatchIn(t) -> "🏋️"
-            Regex("exam|quiz").containsMatchIn(t) -> "📝"
-            t.contains("christmas") -> "🎄"
-            else -> ""
-        }
-    }
-
     private fun utcMs(date: String) = LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     private fun utc(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
 
@@ -158,9 +141,8 @@ object GCal {
                         }
                         val cid = o.optString("colorId", "")
                         val col = if (cid.isNotEmpty() && pal.containsKey(cid)) pal[cid]!! else cal.color
-                        val title = o.optString("summary", "(No title)")
-                        out.add(Base(title, o.optString("location", ""), col, allDay, sMs, eMs,
-                            iconFor(o.optString("eventType", ""), title)))
+                        out.add(Base(o.optString("summary", "(No title)"), o.optString("location", ""), col, allDay,
+                            sMs, eMs, cal.id, o.optString("eventType", "")))
                     }
                     page = j.optString("nextPageToken", "").ifEmpty { null }
                     guard++
@@ -186,7 +168,7 @@ object GCal {
         val a = JSONArray()
         for (b in list) {
             a.put(JSONObject().put("t", b.title).put("l", b.loc).put("c", b.color).put("a", b.allDay)
-                .put("s", b.startMs).put("e", b.endMs).put("i", b.icon))
+                .put("s", b.startMs).put("e", b.endMs).put("k", b.calId).put("y", b.type))
         }
         cacheFile(ctx).writeText(a.toString())
     }
@@ -199,25 +181,62 @@ object GCal {
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
                 Base(o.getString("t"), o.getString("l"), o.getInt("c"), o.getBoolean("a"),
-                    o.getLong("s"), o.getLong("e"), o.getString("i"))
+                    o.getLong("s"), o.getLong("e"), o.optString("k", ""), o.optString("y", ""))
             }
         } catch (e: Exception) { emptyList() }
     }
 
     /** Fetch from Google, save to cache, update status. Never on the main thread. */
     fun refresh(ctx: Context, p: Prefs): Int {
-        val list = fetch(token(ctx), p.days, p.cals)
+        val list = fetch(token(ctx), p.int("days"), p.cals)
         saveCache(ctx, list)
         p.status = "Synced at " + LocalTime.now().withNano(0) + " (" + list.size + " events)"
         return list.size
     }
 
+    /** Example events for the live preview when nothing has been synced yet. */
+    fun sample(): List<Base> {
+        val z = ZoneId.systemDefault()
+        val t = LocalDate.now(z)
+        fun ms(d: LocalDate, h: Int, m: Int) = d.atTime(h, m).atZone(z).toInstant().toEpochMilli()
+        val purple = Color.rgb(142, 124, 240)
+        val grey = Color.rgb(97, 124, 150)
+        val orange = Color.rgb(230, 124, 115)
+        return listOf(
+            Base("Japan trip", "", purple, true, utcMs(t.plusDays(2).toString()), utcMs(t.plusDays(5).toString()), "s", ""),
+            Base("Christmas Eve", "", grey, true, utcMs(t.plusDays(6).toString()), utcMs(t.plusDays(7).toString()), "s", ""),
+            Base("Dinner with Audrey", "", orange, false, ms(t.plusDays(6), 19, 0), ms(t.plusDays(6), 21, 0), "s", ""),
+            Base("Play: Best Of Us", "Esplanade - Theatres on the Bay", purple, false, ms(t.plusDays(8), 19, 30), ms(t.plusDays(8), 21, 0), "s", ""),
+            Base("Chinese New Year", "", grey, true, utcMs(t.plusDays(10).toString()), utcMs(t.plusDays(11).toString()), "s", "")
+        )
+    }
+
+    private fun resolveIcon(b: Base, mode: Int, rules: List<Pair<String, String>>, calIcons: Map<String, String>): String {
+        if (mode != 0) return ""
+        val t = b.title.lowercase()
+        for ((k, v) in rules) {
+            if (k.isNotBlank() && t.contains(k.lowercase())) return v
+        }
+        val ci = calIcons[b.calId]
+        if (!ci.isNullOrEmpty()) return ci
+        return when (b.type) {
+            "birthday" -> "🎂"
+            "focusTime" -> "🎯"
+            "outOfOffice" -> "🏖️"
+            "workingLocation" -> "🏢"
+            else -> ""
+        }
+    }
+
     /** Group events by day; multi-day events appear on every day they cover. */
-    fun expand(list: List<Base>, daysAhead: Int): Map<LocalDate, List<Ev>> {
+    fun expand(list: List<Base>, daysAhead: Int, p: Prefs): Map<LocalDate, List<Ev>> {
         val out = TreeMap<LocalDate, MutableList<Ev>>()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val endDate = today.plusDays(daysAhead.toLong())
+        val mode = p.int("iconMode")
+        val rules = p.rules()
+        val calIcons = p.calIcons()
         for (b in list) {
             val sd: LocalDate
             val ed: LocalDate // exclusive
@@ -232,10 +251,11 @@ object GCal {
             val count = ChronoUnit.DAYS.between(sd, ed).toInt().coerceAtLeast(1)
             var d = if (sd.isBefore(today)) today else sd
             val last = if (ed.isBefore(endDate)) ed else endDate
+            val icon = resolveIcon(b, mode, rules, calIcons)
             while (d.isBefore(last)) {
                 val idx = ChronoUnit.DAYS.between(sd, d).toInt() + 1
                 out.getOrPut(d) { ArrayList() }.add(
-                    Ev(b.title, b.loc, b.color, b.allDay, b.startMs, b.endMs, idx, count, b.icon)
+                    Ev(b.title, b.loc, b.color, b.allDay, b.startMs, b.endMs, idx, count, icon)
                 )
                 d = d.plusDays(1)
             }

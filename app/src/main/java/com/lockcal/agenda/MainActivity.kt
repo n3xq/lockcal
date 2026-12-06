@@ -8,11 +8,20 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Typeface
 import android.media.ExifInterface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -20,65 +29,374 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.auth.api.identity.Identity
 import java.io.FileOutputStream
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var statusTv: TextView
+    private lateinit var preview: ImageView
+    private lateinit var content: LinearLayout
+    private val ui = Handler(Looper.getMainLooper())
+    private val previewRunnable = Runnable { renderPreview() }
+    private var previewBg: Bitmap? = null
+
+    private val EMOJIS = listOf(
+        "📅", "✈️", "🎂", "🍽️", "🏋️", "📝", "🎄", "🎉", "🎓", "💼", "📞", "🏥",
+        "🦷", "🚗", "🏠", "⚽", "🎵", "🎬", "🛒", "💊", "🐶", "❤️", "⭐", "🔔",
+        "📌", "🏖️", "🎯", "🏢", "🧳", "🚆", "🍻", "☕", "🎁", "📚", "💻", "🧘",
+        "🏃", "🚴", "🏊", "🎮", "🛍️", "💇", "🔧", "🧹", "👶", "💍", "🙏", "🕌",
+        "⛪", "🎃", "🎆", "🌙", "📷", "🎤", "🍕", "🍜", "✂️", "🧾", "💰", "📬"
+    )
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = Prefs(this)
-        val root = LinearLayout(this).apply {
+        val dm = resources.displayMetrics
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        preview = ImageView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        root.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (dm.heightPixels * 0.40f).toInt()))
+        val sv = ScrollView(this)
+        content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
+            setPadding(48, 32, 48, 96)
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        sv.addView(content)
+        root.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
 
-        fun label(t: String): TextView = TextView(this).apply { text = t; setPadding(0, 32, 0, 0) }.also { root.addView(it) }
-        fun btn(t: String, f: () -> Unit) {
-            root.addView(Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } })
-        }
-        fun slider(name: String, lo: Int, hi: Int, get: () -> Int, set: (Int) -> Unit) {
-            val tv = label("$name: ${get()}")
-            root.addView(SeekBar(this).apply {
-                max = hi - lo
-                progress = get() - lo
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                        tv.text = "$name: ${p + lo}"
-                        if (fromUser) set(p + lo)
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar?) {}
-                    override fun onStopTrackingTouch(s: SeekBar?) {}
-                })
-            })
-        }
-
-        label("LockCal: Google Calendar agenda as your lock screen wallpaper").textSize = 18f
+        section("Setup")
         btn("1. Connect Google Calendar") { connect() }
         btn("2. Choose backdrop from gallery") {
             startActivityForResult(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 2)
         }
-        btn("Remove backdrop (plain black)") { prefs.bgFile.delete(); prefs.bumpBg(); toast("Removed") }
+        btn("Remove backdrop (plain black)") {
+            prefs.bgFile.delete(); prefs.bump("bgver"); previewBg = null; schedulePreview(); toast("Removed")
+        }
         btn("3. Choose calendars to show") { pickCalendars() }
-        slider("Agenda starts at (% of screen height)", 15, 80, { prefs.top }, { prefs.top = it })
-        slider("Backdrop dimming (%)", 0, 80, { prefs.dim }, { prefs.dim = it })
-        slider("Days ahead", 7, 365, { prefs.days }, { prefs.days = it })
-        label("")
-        btn("Sync now") { syncNow() }
-        statusTv = label(prefs.status)
-        label("")
         btn("4. Set as live wallpaper") { setLive() }
         btn("Fallback: set static lock screen image now") { setStatic() }
+
+        section("Sync with Google")
+        choice("Sync", "syncMin",
+            listOf("every time the screen turns on", "every 5 min", "every 10 min", "every 15 min", "every 30 min", "every hour"),
+            listOf(0, 5, 10, 15, 30, 60))
+        btn("Sync now") { syncNow() }
+        statusTv = label(statusText())
+
+        section("Layout")
+        slider("Agenda starts at (% of screen height)", "top", 5, 85)
+        slider("Agenda ends at (% of screen height)", "bottom", 30, 100)
+        slider("Days ahead", "days", 7, 365)
+        slider("Max events per day (0 = all)", "maxDay", 0, 15)
+        slider("Max events in total (0 = all)", "maxTotal", 0, 60)
+        slider("Side margin", "margin", 0, 150)
+        slider("Event bar height", "pillH", 30, 150)
+        slider("Timed event bar height (2-line)", "tallH", 50, 220)
+        slider("Space between events", "gap", 0, 80)
+        slider("Space between days", "dayGap", 0, 150)
+        slider("Space under date header", "hGap", 0, 60)
+        slider("Corner roundness (%)", "corner", 0, 100)
+        slider("Event bar opacity (%)", "pillA", 0, 100)
+        slider("Backdrop dimming (%)", "dim", 0, 90)
+        check("Compact timed events (single line, time on the right)", "compact")
+
+        section("Text")
+        fontChoice("Date header font", "hFont")
+        check("Header bold", "hBold")
+        check("Header italic", "hItalic")
+        fontChoice("Event font", "eFont")
+        check("Events bold", "eBold")
+        check("Events italic", "eItalic")
+        btn("Load my own font file (.ttf / .otf)") {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+            }, 5)
+        }
+        slider("Date header size", "hSize", 12, 80)
+        slider("Event title size", "tSize", 12, 70)
+        slider("Time / location size", "dSize", 10, 60)
+        colorChoice("Date header colour", "hColor")
+        check("Event text always white", "whiteText")
+        val today = LocalDate.now()
+        choice("Date format", "dateFmt", Renderer.DATE_FORMATS.map { today.format(DateTimeFormatter.ofPattern(it)) })
+        check("Show Today / Tomorrow in headers", "relLabel")
+        check("24-hour times", "h24")
+
+        section("Icons")
+        choice("Icons", "iconMode", listOf("Auto (keyword rules, calendar icons, event type)", "Calendar symbol only", "No icons"))
+        slider("Icon size", "iconSize", 12, 36)
+        btn("Keyword → icon rules") { editRules() }
+        btn("Icon per calendar") { calIconsDialog() }
     }
 
     override fun onResume() {
         super.onResume()
-        statusTv.text = prefs.status
+        statusTv.text = statusText()
+        renderPreview()
     }
 
+    // ---------- small UI helpers ----------
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
+    private fun label(t: String): TextView =
+        TextView(this).apply { text = t; setPadding(0, 28, 0, 0) }.also { content.addView(it) }
+
+    private fun section(t: String) {
+        label(t).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 64, 0, 0) }
+    }
+
+    private fun btn(t: String, f: () -> Unit): Button =
+        Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }.also { content.addView(it) }
+
+    private fun schedulePreview() {
+        ui.removeCallbacks(previewRunnable)
+        ui.postDelayed(previewRunnable, 120)
+    }
+
+    private fun slider(name: String, key: String, lo: Int, hi: Int) {
+        val tv = label("$name: ${prefs.int(key)}")
+        content.addView(SeekBar(this).apply {
+            max = hi - lo
+            progress = prefs.int(key).coerceIn(lo, hi) - lo
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    tv.text = "$name: ${p + lo}"
+                    if (fromUser) { prefs.put(key, p + lo); schedulePreview() }
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        })
+    }
+
+    private fun check(name: String, key: String) {
+        content.addView(CheckBox(this).apply {
+            text = name
+            isChecked = prefs.bool(key)
+            setOnCheckedChangeListener { _, v -> prefs.put(key, v); schedulePreview() }
+        })
+    }
+
+    private fun choice(name: String, key: String, options: List<String>, values: List<Int>? = null) {
+        val b = Button(this).apply { isAllCaps = false }
+        fun cur(): Int =
+            if (values == null) prefs.int(key).coerceIn(0, options.size - 1)
+            else values.indexOf(prefs.int(key)).coerceAtLeast(0)
+        fun upd() { b.text = "$name: ${options[cur()]}" }
+        upd()
+        b.setOnClickListener {
+            AlertDialog.Builder(this).setTitle(name)
+                .setSingleChoiceItems(options.toTypedArray(), cur()) { dlg, i ->
+                    prefs.put(key, if (values == null) i else values[i])
+                    upd(); schedulePreview(); dlg.dismiss()
+                }.show()
+        }
+        content.addView(b)
+    }
+
+    private fun fontChoice(name: String, key: String) {
+        val keys = Fonts.NAMES.map { it.first }
+        val labels = Fonts.NAMES.map { it.second }
+        val b = Button(this).apply { isAllCaps = false }
+        fun cur(): Int = keys.indexOf(prefs.str(key, "serif")).coerceAtLeast(0)
+        fun upd() { b.text = "$name: ${labels[cur()]}" }
+        upd()
+        b.setOnClickListener {
+            AlertDialog.Builder(this).setTitle(name)
+                .setSingleChoiceItems(labels.toTypedArray(), cur()) { dlg, i ->
+                    if (keys[i] == "custom" && !prefs.fontFile.exists()) {
+                        toast("Load your font file first (button below)")
+                    } else {
+                        prefs.put(key, keys[i]); upd(); schedulePreview()
+                    }
+                    dlg.dismiss()
+                }.show()
+        }
+        content.addView(b)
+    }
+
+    private fun colorChoice(name: String, key: String) {
+        val b = Button(this).apply { isAllCaps = false }
+        fun upd() { b.text = name + ": " + String.format("#%06X", prefs.int(key) and 0xFFFFFF) }
+        upd()
+        b.setOnClickListener {
+            colorDialog(name, prefs.int(key)) { c -> prefs.put(key, c); upd(); schedulePreview() }
+        }
+        content.addView(b)
+    }
+
+    private fun colorDialog(name: String, cur: Int, onPick: (Int) -> Unit) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
+        val et = EditText(this).apply { setText(String.format("#%06X", cur and 0xFFFFFF)) }
+        col.addView(et)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = intArrayOf(0xFFFFFF, 0x8E7CF0, 0x5EC8C8, 0xF28BB0, 0xF4A261, 0xFFD166, 0xB0B7C3, 0x7BD88F)
+        for (c in presets) {
+            val sw = TextView(this).apply {
+                setBackgroundColor(c or (0xFF shl 24))
+                setOnClickListener { et.setText(String.format("#%06X", c)) }
+            }
+            row.addView(sw, LinearLayout.LayoutParams(0, 90, 1f).apply { setMargins(4, 16, 4, 0) })
+        }
+        col.addView(row)
+        AlertDialog.Builder(this).setTitle(name).setView(col)
+            .setPositiveButton("OK") { _, _ ->
+                try {
+                    onPick(Color.parseColor(et.text.toString().trim()) or (0xFF shl 24))
+                } catch (e: Exception) { toast("Invalid hex colour, use e.g. #8E7CF0") }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun statusText(): String {
+        val f = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+        val draw = if (Stats.lastDraw == 0L) "not yet (wallpaper not running)" else f.format(java.util.Date(Stats.lastDraw))
+        val m = prefs.int("syncMin")
+        val every = if (m == 0) "every time the screen turns on" else "at most every $m min (checked when the screen turns on or off)"
+        return "${prefs.status}\nLast wallpaper redraw: $draw\nGoogle sync: $every"
+    }
+
+    // ---------- live preview ----------
+    private fun renderPreview() {
+        try {
+            val dm = resources.displayMetrics
+            val pw = dm.widthPixels / 2
+            val ph = dm.heightPixels / 2
+            val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            if (previewBg == null) previewBg = Renderer.loadBg(prefs, 1200)
+            val cache = GCal.loadCache(this)
+            val list = if (cache.isEmpty()) GCal.sample() else cache
+            Renderer.draw(Canvas(bmp), pw, ph, previewBg, GCal.expand(list, prefs.int("days"), prefs), prefs)
+            preview.setImageBitmap(bmp)
+        } catch (e: Exception) { }
+    }
+
+    // ---------- icons ----------
+    private fun pickIcon(title: String, allowClear: Boolean, onPick: (String) -> Unit) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 16, 24, 0) }
+        val grid = GridLayout(this).apply { columnCount = 6 }
+        var dlg: AlertDialog? = null
+        for (e in EMOJIS) {
+            grid.addView(TextView(this).apply {
+                text = e
+                textSize = 26f
+                gravity = Gravity.CENTER
+                setPadding(16, 16, 16, 16)
+                setOnClickListener { dlg?.dismiss(); onPick(e) }
+            })
+        }
+        col.addView(ScrollView(this).apply { addView(grid) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.38f).toInt()))
+        val et = EditText(this).apply { hint = "or type / paste any emoji" }
+        col.addView(et)
+        val builder = AlertDialog.Builder(this).setTitle(title).setView(col)
+            .setPositiveButton("Use typed") { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) onPick(t)
+            }
+            .setNegativeButton("Cancel", null)
+        if (allowClear) builder.setNeutralButton("Calendar symbol") { _, _ -> onPick("") }
+        dlg = builder.show()
+    }
+
+    private fun editRules() {
+        val rules = prefs.rules()
+        val items = ArrayList<String>()
+        for (r in rules) items.add(r.first + "  →  " + r.second)
+        items.add("+ Add rule")
+        items.add("Reset to defaults")
+        AlertDialog.Builder(this).setTitle("Event title contains … → icon")
+            .setItems(items.toTypedArray()) { _, i ->
+                when {
+                    i < rules.size -> ruleActions(rules, i)
+                    i == rules.size -> addRule(rules)
+                    else -> {
+                        prefs.sp.edit().remove("rules").apply()
+                        prefs.bump("rulesver")
+                        toast("Rules reset")
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun ruleActions(rules: MutableList<Pair<String, String>>, i: Int) {
+        val r = rules[i]
+        AlertDialog.Builder(this).setTitle("${r.first}  →  ${r.second}")
+            .setPositiveButton("Change icon") { _, _ ->
+                pickIcon(r.first, false) { ic ->
+                    rules[i] = Pair(r.first, ic)
+                    prefs.saveRules(rules)
+                    editRules()
+                }
+            }
+            .setNeutralButton("Delete") { _, _ ->
+                rules.removeAt(i)
+                prefs.saveRules(rules)
+                editRules()
+            }
+            .setNegativeButton("Back") { _, _ -> editRules() }
+            .show()
+    }
+
+    private fun addRule(rules: MutableList<Pair<String, String>>) {
+        val et = EditText(this).apply { hint = "word in the event title, e.g. dentist" }
+        AlertDialog.Builder(this).setTitle("New rule")
+            .setView(et)
+            .setPositiveButton("Next: pick icon") { _, _ ->
+                val kw = et.text.toString().trim().lowercase()
+                if (kw.isEmpty()) {
+                    toast("Type a word first")
+                } else {
+                    pickIcon(kw, false) { ic ->
+                        rules.add(Pair(kw, ic))
+                        prefs.saveRules(rules)
+                        editRules()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun calIconsDialog() {
+        toast("Loading calendars...")
+        Thread {
+            try {
+                val cals = GCal.calendarList(GCal.token(this))
+                runOnUiThread { showCalIcons(cals) }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Error: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun showCalIcons(cals: List<GCalInfo>) {
+        val m = prefs.calIcons()
+        val items = cals.map { c ->
+            val ic = m[c.id]
+            (if (ic.isNullOrEmpty()) "▫" else ic) + "   " + c.name
+        }
+        AlertDialog.Builder(this).setTitle("Icon per calendar")
+            .setItems(items.toTypedArray()) { _, i ->
+                pickIcon(cals[i].name, true) { ic ->
+                    if (ic.isEmpty()) m.remove(cals[i].id) else m[cals[i].id] = ic
+                    prefs.saveCalIcons(m)
+                    showCalIcons(cals)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    // ---------- Google ----------
     private fun connect() {
         Identity.getAuthorizationClient(this).authorize(GCal.authRequest())
             .addOnSuccessListener { r ->
@@ -99,13 +417,13 @@ class MainActivity : Activity() {
         Thread {
             val msg = try {
                 val n = GCal.refresh(this, prefs)
-                prefs.bumpRefresh()
+                prefs.bump("refresh")
                 "Synced $n events"
             } catch (e: Exception) {
                 prefs.status = "Error: ${e.message}"
                 "Error: ${e.message}"
             }
-            runOnUiThread { statusTv.text = prefs.status; toast(msg) }
+            runOnUiThread { statusTv.text = statusText(); toast(msg); renderPreview() }
         }.start()
     }
 
@@ -133,6 +451,7 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------- wallpaper ----------
     private fun setLive() {
         try {
             startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
@@ -151,7 +470,7 @@ class MainActivity : Activity() {
                 try { GCal.refresh(this, prefs) } catch (e: Exception) { }
                 val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
                 Renderer.draw(Canvas(bmp), bmp.width, bmp.height, Renderer.loadBg(prefs),
-                    GCal.expand(GCal.loadCache(this), prefs.days), prefs)
+                    GCal.expand(GCal.loadCache(this), prefs.int("days"), prefs), prefs)
                 WallpaperManager.getInstance(this).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
                 runOnUiThread { toast("Lock screen updated") }
             } catch (e: Exception) {
@@ -160,6 +479,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // ---------- results: 2 = gallery image, 3 = Google consent, 5 = font file ----------
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
@@ -174,7 +494,9 @@ class MainActivity : Activity() {
             return
         }
         val uri = data?.data
-        if (req != 2 || res != RESULT_OK || uri == null) return
+        if (res != RESULT_OK || uri == null) return
+        if (req == 5) { loadFont(uri); return }
+        if (req != 2) return
         Thread {
             try {
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -193,10 +515,27 @@ class MainActivity : Activity() {
                 } catch (e: Exception) { 0f }
                 if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
                 FileOutputStream(prefs.bgFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                prefs.bumpBg()
-                runOnUiThread { toast("Backdrop saved") }
+                prefs.bump("bgver")
+                previewBg = null
+                runOnUiThread { toast("Backdrop saved"); schedulePreview() }
             } catch (e: Exception) {
                 runOnUiThread { toast("Could not load image: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun loadFont(uri: android.net.Uri) {
+        Thread {
+            try {
+                contentResolver.openInputStream(uri)!!.use { i ->
+                    FileOutputStream(prefs.fontFile).use { o -> i.copyTo(o) }
+                }
+                Typeface.createFromFile(prefs.fontFile) // throws if it is not a valid font
+                prefs.bump("fontver")
+                runOnUiThread { toast("Font loaded. Choose \"My own font file\" for headers or events."); schedulePreview() }
+            } catch (e: Exception) {
+                prefs.fontFile.delete()
+                runOnUiThread { toast("That file isn't a usable font") }
             }
         }.start()
     }

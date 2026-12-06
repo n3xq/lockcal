@@ -5,16 +5,51 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
+object Fonts {
+    val NAMES: List<Pair<String, String>> = listOf(
+        "serif" to "Serif", "sans" to "Sans-serif", "light" to "Sans light", "medium" to "Sans medium",
+        "black" to "Sans black", "condensed" to "Condensed", "mono" to "Monospace",
+        "casual" to "Casual", "cursive" to "Cursive", "custom" to "My own font file"
+    )
+    private val cache = HashMap<String, Typeface>()
+
+    /** who = "h" (date headers) or "e" (events). */
+    @Synchronized
+    fun get(p: Prefs, who: String): Typeface {
+        val key = p.str(who + "Font", "serif")
+        val style = (if (p.bool(who + "Bold")) Typeface.BOLD else 0) or (if (p.bool(who + "Italic")) Typeface.ITALIC else 0)
+        val ck = key + "|" + style + "|" + (if (key == "custom") p.fontFile.lastModified() else 0L)
+        return cache.getOrPut(ck) {
+            val base: Typeface = when (key) {
+                "sans" -> Typeface.SANS_SERIF
+                "light" -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+                "medium" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                "black" -> Typeface.create("sans-serif-black", Typeface.NORMAL)
+                "condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+                "mono" -> Typeface.MONOSPACE
+                "casual" -> Typeface.create("casual", Typeface.NORMAL)
+                "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+                "custom" -> try { Typeface.createFromFile(p.fontFile) } catch (e: Exception) { Typeface.SERIF }
+                else -> Typeface.SERIF
+            }
+            Typeface.create(base, style)
+        }
+    }
+}
+
 object Renderer {
-    fun loadBg(p: Prefs): Bitmap? {
+    val DATE_FORMATS = listOf("EEEE, MMMM d", "EEE, MMM d", "d MMMM", "EEEE d/M", "MMM d", "EEEE")
+
+    fun loadBg(p: Prefs, maxDim: Int = 2400): Bitmap? {
         if (!p.bgFile.exists()) return null
         return try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(p.bgFile.path, o)
             var s = 1
-            while (maxOf(o.outWidth, o.outHeight) / s > 2400) s *= 2
+            while (maxOf(o.outWidth, o.outHeight) / s > maxDim) s *= 2
             BitmapFactory.decodeFile(p.bgFile.path, BitmapFactory.Options().apply { inSampleSize = s })
         } catch (e: Throwable) { null }
     }
@@ -27,8 +62,9 @@ object Renderer {
     private fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
 
     private fun fit(t: String, p: Paint, maxW: Float): String {
-        if (p.measureText(t) <= maxW) return t
-        val n = p.breakText(t, true, maxW - p.measureText("…"), null)
+        val mw = maxOf(maxW, 20f)
+        if (p.measureText(t) <= mw) return t
+        val n = p.breakText(t, true, mw - p.measureText("…"), null)
         return t.substring(0, n.coerceAtLeast(0)) + "…"
     }
 
@@ -40,87 +76,125 @@ object Renderer {
             val dh = bg.height * s
             cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
         }
-        cv.drawColor(Color.argb(p.dim * 255 / 100, 0, 0, 0))
+        cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
 
-        val d = w / 1185f // layout was designed at 1185px wide
-        val serif = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
-        val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 30 * d; typeface = serif }
-        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28 * d; typeface = serif }
-        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22 * d; typeface = serif }
+        val d = w / 1185f // all sizes are "design pixels" for a 1185px-wide screen
+        val hSize = p.int("hSize") * d
+        val tSize = p.int("tSize") * d
+        val dSize = p.int("dSize") * d
+        val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.int("hColor"); textSize = hSize; typeface = Fonts.get(p, "h") }
+        val eFace = Fonts.get(p, "e")
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = tSize; typeface = eFace }
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dSize; typeface = eFace }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 18 * d }
-        val dateF = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())
-        val timeF = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+        val iconPx = p.int("iconSize") * d
+        val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = iconPx }
+        val circleR = iconPx * 0.9f
+        val iconMode = p.int("iconMode")
+
+        val dateF = DateTimeFormatter.ofPattern(DATE_FORMATS[p.int("dateFmt").coerceIn(0, DATE_FORMATS.size - 1)], Locale.getDefault())
+        val timeF = DateTimeFormatter.ofPattern(if (p.bool("h24")) "HH:mm" else "h:mm a", Locale.getDefault())
         fun t(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(timeF)
 
-        val left = 45 * d
-        val right = w - 45 * d
-        var y = h * p.top / 100f
-        val limit = h - 190 * d
+        val left = p.int("margin") * d
+        val right = w - left
+        var y = h * p.int("top") / 100f
+        val limit = h * p.int("bottom") / 100f
+        val gap = p.int("gap") * d
+        val dayGap = p.int("dayGap") * d
+        val headBlock = hSize * 1.2f + p.int("hGap") * d
+        val singleH = maxOf(p.int("pillH") * d, tSize * 1.75f, circleR * 2 + 10 * d)
+        val tallH = maxOf(p.int("tallH") * d, (tSize + dSize) * 1.65f)
+        val pillAlpha = p.int("pillA") * 255 / 100
+        val corner = p.int("corner") / 100f
+        val whiteText = p.bool("whiteText")
+        val compact = p.bool("compact")
+        val rel = p.bool("relLabel")
+        val maxDay = p.int("maxDay")
+        val maxTotal = p.int("maxTotal")
+        val today = LocalDate.now()
+        var shown = 0
 
         if (days.isEmpty()) {
-            cv.drawText("No upcoming events", left, y + 28 * d, head)
+            cv.drawText("No upcoming events", left, y + hSize, head)
             return
         }
 
-        loop@ for ((date, evs) in days) {
+        loop@ for ((date, all) in days) {
+            val evs = if (maxDay > 0) all.take(maxDay) else all
+            if (evs.isEmpty()) continue
+            if (maxTotal > 0 && shown >= maxTotal) break
             val f = evs[0]
-            val firstH = if (!f.allDay && f.count == 1) 85 * d else 50 * d
-            if (y + 44 * d + firstH > limit) break
-            cv.drawText(date.format(dateF), left, y + 28 * d, head)
-            y += 44 * d
+            val fH = if (!f.allDay && f.count == 1 && !compact) tallH else singleH
+            if (y + headBlock + fH > limit) break
+
+            val diff = ChronoUnit.DAYS.between(today, date)
+            val prefix = if (rel && diff == 0L) "Today · " else if (rel && diff == 1L) "Tomorrow · " else ""
+            cv.drawText(prefix + date.format(dateF), left, y + hSize * 0.95f, head)
+            y += headBlock
 
             for (e in evs) {
-                val tall = !e.allDay && e.count == 1
-                val ph = if (tall) 85 * d else 50 * d
+                if (maxTotal > 0 && shown >= maxTotal) break@loop
+                val tall = !e.allDay && e.count == 1 && !compact
+                val ph = if (tall) tallH else singleH
                 if (y + ph > limit) break@loop
-                val col = e.color
-                val rr = if (tall) 16 * d else ph / 2
 
+                val col = e.color
                 fill.style = Paint.Style.FILL
-                fill.color = alpha(col, 60)
+                fill.color = alpha(col, pillAlpha)
+                val rr = if (tall) 16 * d * corner else (ph / 2) * corner
                 cv.drawRoundRect(RectF(left, y, right, y + ph), rr, rr, fill)
-                title.color = lighten(col, 0.45f)
-                small.color = alpha(lighten(col, 0.45f), 190)
+                val tc = if (whiteText) Color.WHITE else lighten(col, 0.45f)
+                title.color = tc
+                small.color = alpha(tc, 190)
 
                 if (tall) {
                     fill.color = col
                     cv.drawRoundRect(RectF(left + 10 * d, y + 14 * d, left + 16 * d, y + ph - 14 * d), 3 * d, 3 * d, fill)
                     val tx = left + 34 * d
-                    val maxW = right - tx - 150 * d
-                    small.textAlign = Paint.Align.LEFT
-                    cv.drawText(fit(e.title, title, maxW), tx, y + 36 * d, title)
-                    if (e.loc.isNotBlank()) cv.drawText(fit(e.loc.replace("\n", " "), small, maxW), tx, y + 68 * d, small)
+                    val rw = small.measureText("00:00 PM") + 36 * d
+                    val block = tSize + dSize * 1.25f
+                    val b1 = y + (ph - block) / 2 + tSize * 0.85f
+                    val b2 = b1 + dSize * 1.3f
+                    cv.drawText(fit(e.title, title, right - tx - rw), tx, b1, title)
+                    if (e.loc.isNotBlank()) cv.drawText(fit(e.loc.replace("\n", " "), small, right - tx - rw), tx, b2, small)
                     small.textAlign = Paint.Align.RIGHT
-                    cv.drawText(t(e.startMs), right - 24 * d, y + 36 * d, small)
-                    cv.drawText(t(e.endMs), right - 24 * d, y + 68 * d, small)
+                    cv.drawText(t(e.startMs), right - 24 * d, b1, small)
+                    cv.drawText(t(e.endMs), right - 24 * d, b2, small)
                     small.textAlign = Paint.Align.LEFT
                 } else {
                     val cy = y + ph / 2
-                    val cx = left + 25 * d
-                    fill.color = lighten(col, 0.25f)
-                    cv.drawCircle(cx, cy, 16 * d, fill)
-                    if (e.icon.isNotEmpty()) {
-                        cv.drawText(e.icon, cx, cy + 6.5f * d, emoji)
-                    } else {
-                        fill.style = Paint.Style.STROKE
-                        fill.strokeWidth = 1.8f * d
-                        fill.color = Color.argb(230, 25, 25, 35)
-                        cv.drawRoundRect(RectF(cx - 7 * d, cy - 6 * d, cx + 7 * d, cy + 6 * d), 2 * d, 2 * d, fill)
-                        fill.style = Paint.Style.FILL
+                    var tx = left + 28 * d
+                    if (iconMode != 2) {
+                        val cx = left + circleR + 9 * d
+                        fill.color = lighten(col, 0.25f)
+                        cv.drawCircle(cx, cy, circleR, fill)
+                        if (iconMode == 0 && e.icon.isNotEmpty()) {
+                            cv.drawText(e.icon, cx, cy + iconPx * 0.36f, emoji)
+                        } else {
+                            val gw = circleR * 7 / 16
+                            val gh = circleR * 6 / 16
+                            fill.style = Paint.Style.STROKE
+                            fill.strokeWidth = 1.8f * d
+                            fill.color = Color.argb(230, 25, 25, 35)
+                            cv.drawRoundRect(RectF(cx - gw, cy - gh, cx + gw, cy + gh), 2 * d, 2 * d, fill)
+                            fill.style = Paint.Style.FILL
+                        }
+                        tx = cx + circleR + 15 * d
                     }
-                    val tx = left + 56 * d
-                    val reserve = if (e.count > 1) 140 * d else 30 * d
-                    cv.drawText(fit(e.title, title, right - tx - reserve), tx, cy + 10 * d, title)
-                    if (e.count > 1) {
+                    val rt = if (e.count > 1) "Day ${e.idx}/${e.count}" else if (!e.allDay) t(e.startMs) else ""
+                    val reserve = if (rt.isNotEmpty()) small.measureText(rt) + 44 * d else 30 * d
+                    cv.drawText(fit(e.title, title, right - tx - reserve), tx, cy + tSize * 0.36f, title)
+                    if (rt.isNotEmpty()) {
                         small.textAlign = Paint.Align.RIGHT
-                        cv.drawText("Day ${e.idx}/${e.count}", right - 24 * d, cy + 8 * d, small)
+                        cv.drawText(rt, right - 24 * d, cy + dSize * 0.36f, small)
                         small.textAlign = Paint.Align.LEFT
                     }
                 }
-                y += ph + 10 * d
+                shown++
+                y += ph + gap
             }
-            y += 35 * d
+            y += dayGap
         }
     }
 }
