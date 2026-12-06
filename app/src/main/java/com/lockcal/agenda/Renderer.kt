@@ -9,6 +9,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 
 object Fonts {
     val NAMES: List<Pair<String, String>> = listOf(
@@ -148,6 +149,34 @@ object Renderer {
         val today = LocalDate.now()
         var shown = 0
 
+        val dark = Color.argb(230, 25, 25, 35)
+        val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        // icon strings starting with "o:" are drawn as line-art outlines of the emoji
+        fun plainIcon(cx: Float, cy: Float, icon: String, tint: Int) {
+            if (icon.startsWith("o:") && icon.length > 2) {
+                val ob = Outline.get(icon.substring(2), (iconPx * 1.25f).toInt(), tint)
+                cv.drawBitmap(ob, cx - ob.width / 2f, cy - ob.height / 2f, bmpPaint)
+            } else {
+                cv.drawText(icon, cx, cy + iconPx * 0.36f, emoji)
+            }
+        }
+        fun badge(cx: Float, cy: Float, col: Int, icon: String) {
+            fill.style = Paint.Style.FILL
+            fill.color = lighten(col, 0.25f)
+            cv.drawCircle(cx, cy, circleR, fill)
+            if (icon.isNotEmpty()) {
+                plainIcon(cx, cy, icon, dark)
+            } else {
+                val gw = circleR * 7 / 16
+                val gh = circleR * 6 / 16
+                fill.style = Paint.Style.STROKE
+                fill.strokeWidth = 1.8f * d
+                fill.color = dark
+                cv.drawRoundRect(RectF(cx - gw, cy - gh, cx + gw, cy + gh), 2 * d, 2 * d, fill)
+                fill.style = Paint.Style.FILL
+            }
+        }
+
         if (days.isEmpty()) {
             cv.drawText("No upcoming events", left, y + hSize, head)
             return
@@ -181,12 +210,26 @@ object Renderer {
                 title.color = tc
                 small.color = alpha(tc, 190)
 
+                val badgeIcon = if (iconMode == 0) e.icon else ""
                 if (tall) {
-                    fill.color = col
-                    cv.drawRoundRect(RectF(left + 10 * d, y + 14 * d, left + 16 * d, y + ph - 14 * d), 3 * d, 3 * d, fill)
-                    val hasIcon = iconMode == 0 && e.icon.isNotEmpty()
-                    val tx = left + 34 * d + (if (hasIcon) iconPx * 1.5f else 0f)
-                    if (hasIcon) cv.drawText(e.icon, left + 34 * d + iconPx * 0.6f, y + ph / 2 + iconPx * 0.36f, emoji)
+                    val marker = p.int("tallMarker")
+                    val barW = p.int("barW") * d
+                    val cy = y + ph / 2
+                    var tx: Float
+                    if (marker == 1 && iconMode != 2) {
+                        val cx = left + circleR + 9 * d
+                        badge(cx, cy, col, badgeIcon)
+                        tx = cx + circleR + 15 * d
+                    } else {
+                        fill.style = Paint.Style.FILL
+                        fill.color = col
+                        cv.drawRoundRect(RectF(left + 10 * d, y + 14 * d, left + 10 * d + barW, y + ph - 14 * d), barW / 2, barW / 2, fill)
+                        tx = left + 10 * d + barW + 18 * d
+                        if (marker == 2 && badgeIcon.isNotEmpty()) {
+                            plainIcon(tx + iconPx * 0.6f, cy, badgeIcon, tc)
+                            tx += iconPx * 1.5f
+                        }
+                    }
                     val rw = small.measureText("00:00 PM") + 36 * d
                     val block = tSize + dSize * 1.25f
                     val b1 = y + (ph - block) / 2 + tSize * 0.85f
@@ -202,19 +245,7 @@ object Renderer {
                     var tx = left + 28 * d
                     if (iconMode != 2) {
                         val cx = left + circleR + 9 * d
-                        fill.color = lighten(col, 0.25f)
-                        cv.drawCircle(cx, cy, circleR, fill)
-                        if (iconMode == 0 && e.icon.isNotEmpty()) {
-                            cv.drawText(e.icon, cx, cy + iconPx * 0.36f, emoji)
-                        } else {
-                            val gw = circleR * 7 / 16
-                            val gh = circleR * 6 / 16
-                            fill.style = Paint.Style.STROKE
-                            fill.strokeWidth = 1.8f * d
-                            fill.color = Color.argb(230, 25, 25, 35)
-                            cv.drawRoundRect(RectF(cx - gw, cy - gh, cx + gw, cy + gh), 2 * d, 2 * d, fill)
-                            fill.style = Paint.Style.FILL
-                        }
+                        badge(cx, cy, col, badgeIcon)
                         tx = cx + circleR + 15 * d
                     }
                     val rt = if (e.count > 1) "Day ${e.idx}/${e.count}" else if (!e.allDay) t(e.startMs) else ""
@@ -231,5 +262,70 @@ object Renderer {
             }
             y += dayGap
         }
+    }
+}
+
+/** Turns any emoji into dark line art (silhouette + inner edges), cached per emoji/size/colour. */
+object Outline {
+    private val cache = HashMap<String, Bitmap>()
+
+    @Synchronized
+    fun get(emoji: String, px: Int, color: Int): Bitmap =
+        cache.getOrPut("$emoji|$px|$color") { build(emoji, maxOf(px, 8), color) }
+
+    private fun build(emoji: String, n: Int, color: Int): Bitmap {
+        val k = 4                 // work at 4x, then average down
+        val s = n * k
+        val src = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = s * 0.85f; textAlign = Paint.Align.CENTER }
+        val fm = paint.fontMetrics
+        Canvas(src).drawText(emoji, s / 2f, s / 2f - (fm.ascent + fm.descent) / 2f, paint)
+        val pix = IntArray(s * s)
+        src.getPixels(pix, 0, s, 0, 0, s, s)
+        src.recycle()
+
+        val a = FloatArray(s * s)
+        val l = FloatArray(s * s)
+        for (i in pix.indices) {
+            val c = pix[i]
+            a[i] = (c ushr 24).toFloat()
+            l[i] = 0.299f * ((c shr 16) and 255) + 0.587f * ((c shr 8) and 255) + 0.114f * (c and 255)
+        }
+        var m = FloatArray(s * s)
+        for (y in 1 until s - 1) {
+            for (x in 1 until s - 1) {
+                val i = y * s + x
+                val ga = abs(a[i + 1] - a[i - 1]) + abs(a[i + s] - a[i - s])
+                val gl = (abs(l[i + 1] - l[i - 1]) + abs(l[i + s] - l[i - s])) * (a[i] / 255f)
+                val e = maxOf(ga, gl * 0.9f)
+                m[i] = ((e - 40f) * 3f).coerceIn(0f, 255f)
+            }
+        }
+        repeat(2) { // thicken the line (3x3 max filter)
+            val nx = FloatArray(s * s)
+            for (y in 1 until s - 1) {
+                for (x in 1 until s - 1) {
+                    var mx = 0f
+                    for (dy in -1..1) for (dx in -1..1) {
+                        val v = m[(y + dy) * s + x + dx]
+                        if (v > mx) mx = v
+                    }
+                    nx[y * s + x] = mx
+                }
+            }
+            m = nx
+        }
+        val r = Color.red(color)
+        val g = Color.green(color)
+        val b = Color.blue(color)
+        val res = IntArray(n * n)
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                var sum = 0f
+                for (dy in 0 until k) for (dx in 0 until k) sum += m[(y * k + dy) * s + x * k + dx]
+                res[y * n + x] = Color.argb((sum / (k * k)).toInt(), r, g, b)
+            }
+        }
+        return Bitmap.createBitmap(res, n, n, Bitmap.Config.ARGB_8888)
     }
 }

@@ -22,7 +22,7 @@ class Prefs(ctx: Context) {
             "hSize" to 30, "tSize" to 28, "dSize" to 22,
             "pillH" to 50, "tallH" to 85, "margin" to 45, "gap" to 10, "dayGap" to 35, "hGap" to 8,
             "pillA" to 24, "corner" to 100, "whiteText" to 0, "h24" to 0, "dateFmt" to 0, "relLabel" to 0,
-            "compact" to 0, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
+            "compact" to 0, "tallMarker" to 0, "barW" to 8, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
             "iconMode" to 0, "iconSize" to 18, "syncMin" to 10, "hColor" to -1
         )
         val DEFAULT_RULES: List<Pair<String, String>> = listOf(

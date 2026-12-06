@@ -46,7 +46,8 @@ class MainActivity : Activity() {
         "🦷", "🚗", "🏠", "⚽", "🎵", "🎬", "🛒", "💊", "🐶", "❤️", "⭐", "🔔",
         "📌", "🏖️", "🎯", "🏢", "🧳", "🚆", "🍻", "☕", "🎁", "📚", "💻", "🧘",
         "🏃", "🚴", "🏊", "🎮", "🛍️", "💇", "🔧", "🧹", "👶", "💍", "🙏", "🕌",
-        "⛪", "🎃", "🎆", "🌙", "📷", "🎤", "🍕", "🍜", "✂️", "🧾", "💰", "📬"
+        "⛪", "🎃", "🎆", "🌙", "📷", "🎤", "🍕", "🍜", "✂️", "🧾", "💰", "📬",
+        "🤝", "🎧", "👥", "🎙️", "🎭", "🎨", "🛫", "🍔", "🍷", "🏸", "🎾", "🏀"
     )
 
     override fun onCreate(b: Bundle?) {
@@ -104,6 +105,9 @@ class MainActivity : Activity() {
         slider("Event bar opacity (%)", "pillA", 0, 100)
         slider("Backdrop dimming (%)", "dim", 0, 90)
         check("Compact timed events (single line, time on the right)", "compact")
+        choice("Timed event marker (events with a time)", "tallMarker",
+            listOf("Colour bar only", "Icon circle (like all-day events)", "Colour bar + icon"))
+        slider("Colour bar thickness", "barW", 2, 30)
 
         section("Text")
         fontChoice("Date header font", "hFont")
@@ -278,19 +282,36 @@ class MainActivity : Activity() {
     }
 
     // ---------- icons ----------
-    private fun pickIcon(title: String, allowClear: Boolean, onPick: (String) -> Unit) {
+    private fun iconLabel(s: String) = if (s.startsWith("o:")) s.substring(2) + " (outline)" else s
+
+    private fun pickIcon(title: String, allowClear: Boolean, startOutline: Boolean = false, onPick: (String) -> Unit) {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 16, 24, 0) }
+        val outlineCb = CheckBox(this).apply { text = "Outline style (line-art version)"; isChecked = startOutline }
+        col.addView(outlineCb)
         val grid = GridLayout(this).apply { columnCount = 6 }
         var dlg: AlertDialog? = null
-        for (e in EMOJIS) {
-            grid.addView(TextView(this).apply {
-                text = e
-                textSize = 26f
-                gravity = Gravity.CENTER
-                setPadding(16, 16, 16, 16)
-                setOnClickListener { dlg?.dismiss(); onPick(e) }
-            })
+        fun fillGrid() {
+            grid.removeAllViews()
+            val outline = outlineCb.isChecked
+            for (e in EMOJIS) {
+                val cell: android.view.View = if (outline) {
+                    ImageView(this).apply {
+                        setImageBitmap(Outline.get(e, 40, Color.DKGRAY))
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                } else {
+                    TextView(this).apply { text = e; textSize = 26f; gravity = Gravity.CENTER }
+                }
+                cell.layoutParams = GridLayout.LayoutParams().apply { width = 120; height = 120 }
+                cell.setOnClickListener {
+                    dlg?.dismiss()
+                    onPick(if (outlineCb.isChecked) "o:" + e else e)
+                }
+                grid.addView(cell)
+            }
         }
+        fillGrid()
+        outlineCb.setOnCheckedChangeListener { _, _ -> fillGrid() }
         col.addView(ScrollView(this).apply { addView(grid) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.38f).toInt()))
         val et = EditText(this).apply { hint = "or type / paste any emoji" }
@@ -298,17 +319,17 @@ class MainActivity : Activity() {
         val builder = AlertDialog.Builder(this).setTitle(title).setView(col)
             .setPositiveButton("Use typed") { _, _ ->
                 val t = et.text.toString().trim()
-                if (t.isNotEmpty()) onPick(t)
+                if (t.isNotEmpty()) onPick(if (outlineCb.isChecked) "o:" + t else t)
             }
             .setNegativeButton("Cancel", null)
-        if (allowClear) builder.setNeutralButton("Calendar symbol") { _, _ -> onPick("") }
+        if (allowClear) builder.setNeutralButton("Default symbol") { _, _ -> onPick("") }
         dlg = builder.show()
     }
 
     private fun editRules() {
         val rules = prefs.rules()
         val items = ArrayList<String>()
-        for (r in rules) items.add(r.first + "  →  " + r.second)
+        for (r in rules) items.add(r.first + "  →  " + iconLabel(r.second))
         items.add("+ Add rule")
         items.add("Reset to defaults")
         AlertDialog.Builder(this).setTitle("Event title contains … → icon")
@@ -329,9 +350,9 @@ class MainActivity : Activity() {
 
     private fun ruleActions(rules: MutableList<Pair<String, String>>, i: Int) {
         val r = rules[i]
-        AlertDialog.Builder(this).setTitle("${r.first}  →  ${r.second}")
+        AlertDialog.Builder(this).setTitle(r.first + "  →  " + iconLabel(r.second))
             .setPositiveButton("Change icon") { _, _ ->
-                pickIcon(r.first, false) { ic ->
+                pickIcon(r.first, false, r.second.startsWith("o:")) { ic ->
                     rules[i] = Pair(r.first, ic)
                     prefs.saveRules(rules)
                     editRules()
@@ -382,11 +403,11 @@ class MainActivity : Activity() {
         val m = prefs.calIcons()
         val items = cals.map { c ->
             val ic = m[c.id]
-            (if (ic.isNullOrEmpty()) "(default)" else ic) + "   " + c.name
+            (if (ic.isNullOrEmpty()) "(default)" else iconLabel(ic)) + "   " + c.name
         }
         AlertDialog.Builder(this).setTitle("Icon per calendar (tap one to set)")
             .setItems(items.toTypedArray()) { _, i ->
-                pickIcon(cals[i].name, true) { ic ->
+                pickIcon(cals[i].name, true, (m[cals[i].id] ?: "").startsWith("o:")) { ic ->
                     if (ic.isEmpty()) m.remove(cals[i].id) else m[cals[i].id] = ic
                     prefs.saveCalIcons(m)
                     showCalIcons(cals)
