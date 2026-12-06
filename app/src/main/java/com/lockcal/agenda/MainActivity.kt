@@ -128,7 +128,7 @@ class MainActivity : Activity() {
         check("24-hour times", "h24")
 
         section("Icons")
-        choice("Icons", "iconMode", listOf("Auto (keyword rules, calendar icons, event type)", "Calendar symbol only", "No icons"))
+        choice("Icons", "iconMode", listOf("Auto: keyword rules, then calendar icon, then event type", "Default symbol only (ignores rules and calendar icons)", "No icons"))
         slider("Icon size", "iconSize", 12, 36)
         btn("Keyword → icon rules") { editRules() }
         btn("Icon per calendar") { calIconsDialog() }
@@ -382,9 +382,9 @@ class MainActivity : Activity() {
         val m = prefs.calIcons()
         val items = cals.map { c ->
             val ic = m[c.id]
-            (if (ic.isNullOrEmpty()) "▫" else ic) + "   " + c.name
+            (if (ic.isNullOrEmpty()) "(default)" else ic) + "   " + c.name
         }
-        AlertDialog.Builder(this).setTitle("Icon per calendar")
+        AlertDialog.Builder(this).setTitle("Icon per calendar (tap one to set)")
             .setItems(items.toTypedArray()) { _, i ->
                 pickIcon(cals[i].name, true) { ic ->
                     if (ic.isEmpty()) m.remove(cals[i].id) else m[cals[i].id] = ic

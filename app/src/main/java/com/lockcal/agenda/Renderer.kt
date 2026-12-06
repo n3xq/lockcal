@@ -184,7 +184,9 @@ object Renderer {
                 if (tall) {
                     fill.color = col
                     cv.drawRoundRect(RectF(left + 10 * d, y + 14 * d, left + 16 * d, y + ph - 14 * d), 3 * d, 3 * d, fill)
-                    val tx = left + 34 * d
+                    val hasIcon = iconMode == 0 && e.icon.isNotEmpty()
+                    val tx = left + 34 * d + (if (hasIcon) iconPx * 1.5f else 0f)
+                    if (hasIcon) cv.drawText(e.icon, left + 34 * d + iconPx * 0.6f, y + ph / 2 + iconPx * 0.36f, emoji)
                     val rw = small.measureText("00:00 PM") + 36 * d
                     val block = tSize + dSize * 1.25f
                     val b1 = y + (ph - block) / 2 + tSize * 0.85f

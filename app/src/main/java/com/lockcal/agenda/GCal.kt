@@ -157,7 +157,7 @@ object GCal {
     }
 
     // ---- cache (so the wallpaper still draws offline / after a reboot) ----
-    private fun cacheFile(ctx: Context) = File(ctx.filesDir, "events.json")
+    private fun cacheFile(ctx: Context) = File(ctx.filesDir, "events_v3.json")
 
     fun cacheAgeMs(ctx: Context): Long {
         val f = cacheFile(ctx)
