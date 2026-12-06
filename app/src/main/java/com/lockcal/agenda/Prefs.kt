@@ -19,6 +19,10 @@ class Prefs(ctx: Context) {
     var cals: Set<String>
         get() = sp.getStringSet("cals", emptySet()) ?: emptySet()
         set(v) { sp.edit().putStringSet("cals", v).apply() }
+    var status: String
+        get() = sp.getString("status", "Not synced yet") ?: ""
+        set(v) { sp.edit().putString("status", v).apply() }
 
     fun bumpBg() { sp.edit().putLong("bgver", System.currentTimeMillis()).apply() }
+    fun bumpRefresh() { sp.edit().putLong("refresh", System.currentTimeMillis()).apply() }
 }

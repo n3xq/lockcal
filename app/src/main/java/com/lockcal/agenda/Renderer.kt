@@ -48,6 +48,7 @@ object Renderer {
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28 * d; typeface = serif }
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22 * d; typeface = serif }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 18 * d }
         val dateF = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())
         val timeF = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
         fun t(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(timeF)
@@ -99,11 +100,15 @@ object Renderer {
                     val cx = left + 25 * d
                     fill.color = lighten(col, 0.25f)
                     cv.drawCircle(cx, cy, 16 * d, fill)
-                    fill.style = Paint.Style.STROKE
-                    fill.strokeWidth = 1.8f * d
-                    fill.color = Color.argb(230, 25, 25, 35)
-                    cv.drawRoundRect(RectF(cx - 7 * d, cy - 6 * d, cx + 7 * d, cy + 6 * d), 2 * d, 2 * d, fill)
-                    fill.style = Paint.Style.FILL
+                    if (e.icon.isNotEmpty()) {
+                        cv.drawText(e.icon, cx, cy + 6.5f * d, emoji)
+                    } else {
+                        fill.style = Paint.Style.STROKE
+                        fill.strokeWidth = 1.8f * d
+                        fill.color = Color.argb(230, 25, 25, 35)
+                        cv.drawRoundRect(RectF(cx - 7 * d, cy - 6 * d, cx + 7 * d, cy + 6 * d), 2 * d, 2 * d, fill)
+                        fill.style = Paint.Style.FILL
+                    }
                     val tx = left + 56 * d
                     val reserve = if (e.count > 1) 140 * d else 30 * d
                     cv.drawText(fit(e.title, title, right - tx - reserve), tx, cy + 10 * d, title)

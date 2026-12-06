@@ -5,13 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.CalendarContract
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import java.time.LocalDate
@@ -28,13 +26,15 @@ class AgendaWallpaperService : WallpaperService() {
         @Volatile private var bg: Bitmap? = null
 
         private val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, i: Intent?) { reload(false) }
-        }
-        private val observer = object : ContentObserver(ui) {
-            override fun onChange(selfChange: Boolean) { reload(false) }
+            override fun onReceive(c: Context?, i: Intent?) { reload(false, false) }
         }
         private val spListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            reload(key == "bgver")
+            when (key) {
+                "status" -> {}
+                "bgver" -> reload(false, true)
+                "cals", "days" -> reload(true, false)
+                else -> reload(false, false)
+            }
         }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
@@ -49,21 +49,29 @@ class AgendaWallpaperService : WallpaperService() {
             }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
             else registerReceiver(receiver, f)
-            try {
-                contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
-            } catch (e: Exception) { }
             prefs.sp.registerOnSharedPreferenceChangeListener(spListener)
-            reload(true)
+            reload(false, true)
         }
 
-        private fun reload(withBg: Boolean) {
+        /** Draws from the cache immediately, then re-syncs with Google if forced or the cache is stale. */
+        private fun reload(force: Boolean, withBg: Boolean) {
             if (!::prefs.isInitialized) return
             worker.execute {
                 try {
+                    val ctx = applicationContext
                     if (withBg || bg == null) bg = Renderer.loadBg(prefs)
-                    days = CalRepo.load(applicationContext, prefs.days, prefs.cals)
+                    days = GCal.expand(GCal.loadCache(ctx), prefs.days)
+                    ui.post { draw() }
+                    if (force || GCal.cacheAgeMs(ctx) > GCal.STALE_MS) {
+                        try {
+                            GCal.refresh(ctx, prefs)
+                            days = GCal.expand(GCal.loadCache(ctx), prefs.days)
+                            ui.post { draw() }
+                        } catch (e: Exception) {
+                            prefs.status = "Error: ${e.message}"
+                        }
+                    }
                 } catch (e: Exception) { }
-                ui.post { draw() }
             }
         }
 
@@ -80,13 +88,12 @@ class AgendaWallpaperService : WallpaperService() {
             }
         }
 
-        override fun onVisibilityChanged(visible: Boolean) { if (visible) reload(false) }
+        override fun onVisibilityChanged(visible: Boolean) { if (visible) reload(false, false) }
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { draw() }
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) { draw() }
 
         override fun onDestroy() {
             try { unregisterReceiver(receiver) } catch (e: Exception) { }
-            try { contentResolver.unregisterContentObserver(observer) } catch (e: Exception) { }
             prefs.sp.unregisterOnSharedPreferenceChangeListener(spListener)
             worker.shutdown()
             super.onDestroy()
