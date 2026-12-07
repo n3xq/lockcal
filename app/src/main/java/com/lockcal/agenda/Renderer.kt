@@ -100,31 +100,42 @@ object Renderer {
         } catch (e: Throwable) { null }
     }
 
-    private fun lighten(c: Int, f: Float): Int {
+    fun lighten(c: Int, f: Float): Int {
         fun m(v: Int) = (v + (255 - v) * f).toInt()
         return Color.rgb(m(Color.red(c)), m(Color.green(c)), m(Color.blue(c)))
     }
 
-    private fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
+    fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
 
-    private fun fit(t: String, p: Paint, maxW: Float): String {
+    fun fit(t: String, p: Paint, maxW: Float): String {
         val mw = maxOf(maxW, 20f)
         if (p.measureText(t) <= mw) return t
         val n = p.breakText(t, true, mw - p.measureText("…"), null)
         return t.substring(0, n.coerceAtLeast(0)) + "…"
     }
 
-    fun draw(cv: Canvas, w: Int, h: Int, bg: Bitmap?, days: Map<LocalDate, List<Ev>>, p: Prefs) {
-        cv.drawColor(Color.BLACK)
-        if (bg != null) {
-            val s = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
-            val dw = bg.width * s
-            val dh = bg.height * s
-            cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG))
-        }
-        cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
+    fun drawCover(cv: Canvas, bg: Bitmap, w: Int, h: Int) {
+        val s = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
+        val dw = bg.width * s
+        val dh = bg.height * s
+        cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG))
+    }
 
-        val d = w / 1185f // all sizes are "design pixels" for a 1185px-wide screen
+    fun draw(
+        cv: Canvas, w: Int, h: Int, bg: Bitmap?, days: Map<LocalDate, List<Ev>>, p: Prefs,
+        background: Boolean = true,
+        topPct: Int = p.int("top"),
+        bottomPct: Int = p.int("bottom"),
+        dOverride: Float = 0f,
+        emptyText: String = "No upcoming events"
+    ) {
+        if (background) {
+            cv.drawColor(Color.BLACK)
+            if (bg != null) drawCover(cv, bg, w, h)
+            cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
+        }
+
+        val d = if (dOverride > 0f) dOverride else w / 1185f // sizes are "design pixels" for a 1185px-wide screen
         val hSize = p.int("hSize") * d
         val tSize = p.int("tSize") * d
         val dSize = p.int("dSize") * d
@@ -145,8 +156,8 @@ object Renderer {
 
         val left = p.int("margin") * d
         val right = w - left
-        var y = h * p.int("top") / 100f
-        val limit = h * p.int("bottom") / 100f
+        var y = h * topPct / 100f
+        val limit = h * bottomPct / 100f
         val gap = p.int("gap") * d
         val dayGap = p.int("dayGap") * d
         val headBlock = hSize * 1.2f + p.int("hGap") * d
@@ -200,7 +211,7 @@ object Renderer {
         }
 
         if (days.isEmpty()) {
-            cv.drawText("No upcoming events", left, y + hSize, head)
+            cv.drawText(emptyText, left, y + hSize, head)
             return
         }
 
@@ -303,5 +314,6 @@ object Renderer {
             }
             y += dayGap
         }
+        if (shown == 0) cv.drawText(emptyText, left, y + hSize, head)
     }
 }

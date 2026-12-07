@@ -106,7 +106,7 @@ object GCal {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val f = DateTimeFormatter.ISO_OFFSET_DATE_TIME
-        val tmin = enc(today.atStartOfDay(zone).toOffsetDateTime().format(f))
+        val tmin = enc(today.minusDays(7).atStartOfDay(zone).toOffsetDateTime().format(f))
         val tmax = enc(today.plusDays(daysAhead.toLong()).atStartOfDay(zone).toOffsetDateTime().format(f))
         val pal = palette(tok)
         val cals = calendarList(tok).filter { if (chosen.isEmpty()) it.selected else chosen.contains(it.id) }
@@ -191,6 +191,7 @@ object GCal {
         val list = fetch(token(ctx), p.int("days"), p.cals)
         saveCache(ctx, list)
         p.status = "Synced at " + LocalTime.now().withNano(0) + " (" + list.size + " events)"
+        try { Widgets.updateAll(ctx, false) } catch (e: Exception) { }
         return list.size
     }
 
@@ -233,11 +234,12 @@ object GCal {
     }
 
     /** Group events by day; multi-day events appear on every day they cover. */
-    fun expand(list: List<Base>, daysAhead: Int, p: Prefs): Map<LocalDate, List<Ev>> {
+    fun expand(list: List<Base>, daysAhead: Int, p: Prefs, pastDays: Int = 0): Map<LocalDate, List<Ev>> {
         val out = TreeMap<LocalDate, MutableList<Ev>>()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val endDate = today.plusDays(daysAhead.toLong())
+        val firstDay = today.minusDays(pastDays.toLong())
         val mode = p.int("iconMode")
         val rules = p.rules()
         val calIcons = p.calIcons()
@@ -253,7 +255,7 @@ object GCal {
                 else e.toLocalDate().plusDays(1)
             }
             val count = ChronoUnit.DAYS.between(sd, ed).toInt().coerceAtLeast(1)
-            var d = if (sd.isBefore(today)) today else sd
+            var d = if (sd.isBefore(firstDay)) firstDay else sd
             val last = if (ed.isBefore(endDate)) ed else endDate
             val icon = resolveIcon(b, mode, rules, calIcons)
             while (d.isBefore(last)) {

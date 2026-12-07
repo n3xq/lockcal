@@ -39,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private val previewRunnable = Runnable { renderPreview() }
+    private val widgetRunnable = Runnable {
+        Thread { try { Widgets.updateAll(applicationContext, false) } catch (e: Exception) { } }.start()
+    }
     private var previewBg: Bitmap? = null
 
     private val EMOJIS = listOf(
@@ -142,6 +145,19 @@ class MainActivity : Activity() {
         choice("Outline thickness", "outW", listOf("Light", "Regular", "Medium", "Semi-bold", "Bold"))
         btn("Keyword → icon rules") { editRules() }
         btn("Icon per calendar") { calIconsDialog() }
+
+        section("Widgets (add them from your home screen's widget list)")
+        choice("Widget background", "wBg", listOf("Transparent", "Dark (semi-transparent)", "My backdrop image"))
+        slider("Dark background opacity (%)", "wOpacity", 0, 100)
+        slider("Widget corner radius", "wRadius", 0, 40)
+        slider("Widget text size (%)", "wText", 50, 250)
+        check("Daily widget: continue with upcoming days if there is room", "dailyMore")
+        choice("Weekly widget starts on", "wkStart", listOf("Today (rolling 7 days)", "Monday", "Sunday", "Saturday"))
+        slider("Weekly widget: max events per day (0 = as many as fit)", "wkMax", 0, 12)
+        btn("Refresh widgets now") {
+            Thread { try { Widgets.updateAll(applicationContext, true) } catch (e: Exception) { } }.start()
+            toast("Refreshing widgets...")
+        }
     }
 
     override fun onResume() {
@@ -166,6 +182,8 @@ class MainActivity : Activity() {
     private fun schedulePreview() {
         ui.removeCallbacks(previewRunnable)
         ui.postDelayed(previewRunnable, 120)
+        ui.removeCallbacks(widgetRunnable)
+        ui.postDelayed(widgetRunnable, 700)
     }
 
     private fun slider(name: String, key: String, lo: Int, hi: Int) {

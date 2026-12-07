@@ -31,7 +31,16 @@ class AgendaWallpaperService : WallpaperService() {
         @Volatile private var bg: Bitmap? = null
 
         private val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, i: Intent?) { reload(false, false) }
+            override fun onReceive(c: Context?, i: Intent?) {
+                reload(false, false)
+                if (i?.action == Intent.ACTION_SCREEN_ON) {
+                    try {
+                        net.execute {
+                            try { Widgets.updateAll(applicationContext, false) } catch (e: Exception) { }
+                        }
+                    } catch (e: Exception) { }
+                }
+            }
         }
         private val spListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {

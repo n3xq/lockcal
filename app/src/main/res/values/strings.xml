@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">LockCal</string>
+    <string name="widget_daily_label">LockCal Daily agenda</string>
+    <string name="widget_weekly_label">LockCal Weekly</string>
+    <string name="widget_daily_desc">Today\'s events in your LockCal style</string>
+    <string name="widget_weekly_desc">A 7-day week view</string>
 </resources>
