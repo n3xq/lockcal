@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit
 /** One event as fetched from Google (all-day events use UTC-midnight millis, end exclusive). */
 data class Base(
     val title: String, val loc: String, val color: Int, val allDay: Boolean,
-    val startMs: Long, val endMs: Long, val calId: String, val type: String
+    val startMs: Long, val endMs: Long, val calId: String, val type: String,
+    val def: Boolean = true   // was this calendar visible (ticked) in Google Calendar?
 )
 
 /** One event on one day (multi-day events produce one Ev per day). */
@@ -102,14 +103,17 @@ object GCal {
     private fun utcMs(date: String) = LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     private fun utc(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
 
-    fun fetch(tok: String, daysAhead: Int, chosen: Set<String>): List<Base> {
+    fun fetch(tok: String, daysAhead: Int, chosen: Set<String>, chosenW: Set<String>): List<Base> {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val f = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         val tmin = enc(today.minusDays(7).atStartOfDay(zone).toOffsetDateTime().format(f))
         val tmax = enc(today.plusDays(daysAhead.toLong()).atStartOfDay(zone).toOffsetDateTime().format(f))
         val pal = palette(tok)
-        val cals = calendarList(tok).filter { if (chosen.isEmpty()) it.selected else chosen.contains(it.id) }
+        val cals = calendarList(tok).filter {
+            (if (chosen.isEmpty()) it.selected else chosen.contains(it.id)) ||
+                (if (chosenW.isEmpty()) it.selected else chosenW.contains(it.id))
+        }
         val out = ArrayList<Base>()
         var failed = 0
         var lastErr: IOException? = null
@@ -142,7 +146,7 @@ object GCal {
                         val cid = o.optString("colorId", "")
                         val col = if (cid.isNotEmpty() && pal.containsKey(cid)) pal[cid]!! else cal.color
                         out.add(Base(o.optString("summary", "(No title)"), o.optString("location", ""), col, allDay,
-                            sMs, eMs, cal.id, o.optString("eventType", "")))
+                            sMs, eMs, cal.id, o.optString("eventType", ""), cal.selected))
                     }
                     page = j.optString("nextPageToken", "").ifEmpty { null }
                     guard++
@@ -168,7 +172,7 @@ object GCal {
         val a = JSONArray()
         for (b in list) {
             a.put(JSONObject().put("t", b.title).put("l", b.loc).put("c", b.color).put("a", b.allDay)
-                .put("s", b.startMs).put("e", b.endMs).put("k", b.calId).put("y", b.type))
+                .put("s", b.startMs).put("e", b.endMs).put("k", b.calId).put("y", b.type).put("d", b.def))
         }
         cacheFile(ctx).writeText(a.toString())
     }
@@ -181,14 +185,14 @@ object GCal {
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
                 Base(o.getString("t"), o.getString("l"), o.getInt("c"), o.getBoolean("a"),
-                    o.getLong("s"), o.getLong("e"), o.optString("k", ""), o.optString("y", ""))
+                    o.getLong("s"), o.getLong("e"), o.optString("k", ""), o.optString("y", ""), o.optBoolean("d", true))
             }
         } catch (e: Exception) { emptyList() }
     }
 
     /** Fetch from Google, save to cache, update status. Never on the main thread. */
     fun refresh(ctx: Context, p: Prefs): Int {
-        val list = fetch(token(ctx), p.int("days"), p.cals)
+        val list = fetch(token(ctx), p.int("days"), p.cals, p.wCals)
         saveCache(ctx, list)
         p.status = "Synced at " + LocalTime.now().withNano(0) + " (" + list.size + " events)"
         try { Widgets.updateAll(ctx, false) } catch (e: Exception) { }
@@ -233,6 +237,12 @@ object GCal {
         }
     }
 
+    /** Events from the calendars chosen for the lock screen (widget = false) or the widgets (widget = true). */
+    fun filterFor(list: List<Base>, p: Prefs, widget: Boolean): List<Base> {
+        val set = if (widget) p.wCals else p.cals
+        return if (set.isEmpty()) list.filter { it.def } else list.filter { set.contains(it.calId) }
+    }
+
     /** Group events by day; multi-day events appear on every day they cover. */
     fun expand(list: List<Base>, daysAhead: Int, p: Prefs, pastDays: Int = 0): Map<LocalDate, List<Ev>> {
         val out = TreeMap<LocalDate, MutableList<Ev>>()
@@ -243,6 +253,7 @@ object GCal {
         val mode = p.int("iconMode")
         val rules = p.rules()
         val calIcons = p.calIcons()
+        val calColors = p.calColors()
         for (b in list) {
             val sd: LocalDate
             val ed: LocalDate // exclusive
@@ -261,7 +272,7 @@ object GCal {
             while (d.isBefore(last)) {
                 val idx = ChronoUnit.DAYS.between(sd, d).toInt() + 1
                 out.getOrPut(d) { ArrayList() }.add(
-                    Ev(b.title, b.loc, b.color, b.allDay, b.startMs, b.endMs, idx, count, icon)
+                    Ev(b.title, b.loc, calColors[b.calId] ?: b.color, b.allDay, b.startMs, b.endMs, idx, count, icon)
                 )
                 d = d.plusDays(1)
             }

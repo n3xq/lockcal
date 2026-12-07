@@ -27,7 +27,10 @@ class Prefs(ctx: Context) {
             "compact" to 0, "tallMarker" to 0, "barW" to 8,
             "hideEnded" to 0, "nowStyle" to 0, "countdown" to 0, "outW" to 2,
             "wBg" to 1, "wDim" to 25, "wPillA" to 30,
-            "wTextMode" to 1, "wTextColor" to -16777216, "wDateMode" to 1, "wDateColor" to -16777216, "wOpacity" to 55, "wRadius" to 18, "wText" to 100, "dailyMore" to 0, "wkStart" to 1, "wkMax" to 5, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
+            "wTextMode" to 1, "wTextColor" to -16777216, "wDateMode" to 1, "wDateColor" to -16777216,
+            "dailyToday" to 1, "todayScale" to 125, "todayBold" to 1, "todayBlank" to 24,
+            "bgZoom" to 100, "bgX" to 50, "bgY" to 50, "bgBlur" to 0,
+            "wbgZoom" to 100, "wbgX" to 50, "wbgY" to 50, "wbgBlur" to 0, "wOpacity" to 55, "wRadius" to 18, "wText" to 100, "dailyMore" to 0, "wkStart" to 1, "wkMax" to 5, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
             "iconMode" to 0, "iconSize" to 18, "syncMin" to 10, "hColor" to -1
         )
         val DEFAULT_RULES: List<Pair<String, String>> = listOf(
@@ -46,6 +49,29 @@ class Prefs(ctx: Context) {
     fun put(k: String, v: String) { sp.edit().putString(k, v).apply() }
     /** Change a dummy value so the wallpaper service notices and redraws. */
     fun bump(k: String) { sp.edit().putLong(k, System.currentTimeMillis()).apply() }
+
+    /** Calendars shown in the widgets (empty = the ones visible in Google Calendar). */
+    var wCals: Set<String>
+        get() = sp.getStringSet("wCals", emptySet()) ?: emptySet()
+        set(v) { sp.edit().putStringSet("wCals", v).apply() }
+
+    fun calColors(): MutableMap<String, Int> {
+        val s = sp.getString("calColors", null) ?: return HashMap()
+        return try {
+            val o = JSONObject(s)
+            val m = HashMap<String, Int>()
+            for (k in o.keys()) m[k] = o.getInt(k)
+            m
+        } catch (e: Exception) {
+            HashMap()
+        }
+    }
+
+    fun saveCalColors(m: Map<String, Int>) {
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k, v)
+        sp.edit().putString("calColors", o.toString()).apply()
+    }
 
     var cals: Set<String>
         get() = sp.getStringSet("cals", emptySet()) ?: emptySet()

@@ -126,7 +126,8 @@ object Widgets {
 }
 
 object WidgetRenderer {
-    fun draw(cv: Canvas, w: Int, h: Int, weekly: Boolean, list: List<Base>, p: Prefs, density: Float) {
+    fun draw(cv: Canvas, w: Int, h: Int, weekly: Boolean, listAll: List<Base>, p: Prefs, density: Float) {
+        val list = GCal.filterFor(listAll, p, true)
         val radius = p.int("wRadius") * density
         val clip = Path().apply { addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, Path.Direction.CW) }
         cv.save()
@@ -136,7 +137,7 @@ object WidgetRenderer {
             2 -> {
                 cv.drawColor(Color.BLACK)
                 val bg = Renderer.loadBg(p, w, h, if (p.widgetBgFile.exists()) p.widgetBgFile else p.bgFile)
-                if (bg != null) Renderer.drawCover(cv, bg, w, h)
+                if (bg != null) Renderer.drawCover(cv, bg, w, h, p, "w")
                 cv.drawColor(Color.argb(p.int("wDim") * 255 / 100, 0, 0, 0))
             }
         }
@@ -153,7 +154,8 @@ object WidgetRenderer {
             val days = if (p.bool("dailyMore")) all else all.filterKeys { it == today }
             Renderer.draw(cv, iw, ih, null, days, p, background = false, topPct = 0, bottomPct = 100, dOverride = d, emptyText = "No events today", pillOverride = p.int("wPillA"),
                 textOverride = if (p.int("wTextMode") == 1) p.int("wTextColor") else 0,
-                headOverride = if (p.int("wDateMode") == 1) p.int("wDateColor") else 0)
+                headOverride = if (p.int("wDateMode") == 1) p.int("wDateColor") else 0,
+                todayMode = p.bool("dailyToday"))
         }
         cv.restore()
     }

@@ -46,7 +46,7 @@ class AgendaWallpaperService : WallpaperService() {
             when (key) {
                 "status" -> {}
                 "bgver" -> reload(false, true)
-                "cals", "days" -> reload(true, false)
+                "cals", "wCals", "days" -> reload(true, false)
                 else -> reload(false, false)
             }
         }
@@ -91,7 +91,7 @@ class AgendaWallpaperService : WallpaperService() {
         }
 
         private fun rebuild() {
-            days = GCal.expand(GCal.loadCache(applicationContext), prefs.int("days"), prefs)
+            days = GCal.expand(GCal.filterFor(GCal.loadCache(applicationContext), prefs, false), prefs.int("days"), prefs)
             ui.post { draw() }
         }
 

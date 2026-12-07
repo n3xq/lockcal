@@ -81,7 +81,8 @@ class MainActivity : Activity() {
         btn("Remove backdrop (plain black)") {
             prefs.bgFile.delete(); prefs.bump("bgver"); previewBg = null; schedulePreview(); toast("Removed")
         }
-        btn("3. Choose calendars to show") { pickCalendars() }
+        btn("3. Calendars on the lock screen") { pickCalendars(false) }
+        btn("Colour per calendar (overrides Google's colour)") { calColorsDialog() }
         btn("4. Set as live wallpaper") { setLive() }
         btn("Fallback: set static lock screen image now") { setStatic() }
 
@@ -91,6 +92,12 @@ class MainActivity : Activity() {
             listOf(0, 5, 10, 15, 30, 60))
         btn("Sync now") { syncNow() }
         statusTv = label(statusText())
+
+        section("Backdrop framing (lock screen)")
+        slider("Zoom (%)", "bgZoom", 100, 300)
+        slider("Horizontal position (0 = left, 100 = right)", "bgX", 0, 100)
+        slider("Vertical position (0 = top, 100 = bottom)", "bgY", 0, 100)
+        slider("Blur", "bgBlur", 0, 100)
 
         section("Layout")
         slider("Agenda starts at (% of screen height)", "top", 5, 85)
@@ -157,6 +164,11 @@ class MainActivity : Activity() {
             toast("Widgets will use the wallpaper image")
         }
         slider("Widget backdrop dimming (%)", "wDim", 0, 90)
+        slider("Widget backdrop zoom (%)", "wbgZoom", 100, 300)
+        slider("Widget backdrop horizontal position", "wbgX", 0, 100)
+        slider("Widget backdrop vertical position", "wbgY", 0, 100)
+        slider("Widget backdrop blur", "wbgBlur", 0, 100)
+        btn("Calendars in the widgets") { pickCalendars(true) }
         slider("Dark background opacity (%)", "wOpacity", 0, 100)
         slider("Widget corner radius", "wRadius", 0, 40)
         slider("Widget event box opacity (%)", "wPillA", 0, 100)
@@ -166,6 +178,10 @@ class MainActivity : Activity() {
         colorChoice("Widget date colour (custom)", "wDateColor")
         slider("Widget text size (%)", "wText", 50, 250)
         check("Daily widget: continue with upcoming days if there is room", "dailyMore")
+        check("Daily widget: always show a Today section, even with no events", "dailyToday")
+        slider("Today header size (% of other date headers)", "todayScale", 100, 200)
+        check("Today header bold", "todayBold")
+        slider("Blank space when Today has no events", "todayBlank", 0, 200)
         choice("Weekly widget starts on", "wkStart", listOf("Today (rolling 7 days)", "Monday", "Sunday", "Saturday"))
         slider("Weekly widget: max events per day (0 = as many as fit)", "wkMax", 0, 12)
         btn("Refresh widgets now") {
@@ -272,7 +288,7 @@ class MainActivity : Activity() {
         content.addView(b)
     }
 
-    private fun colorDialog(name: String, cur: Int, onPick: (Int) -> Unit) {
+    private fun colorDialog(name: String, cur: Int, onReset: (() -> Unit)? = null, onPick: (Int) -> Unit) {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
         val et = EditText(this).apply { setText(String.format("#%06X", cur and 0xFFFFFF)) }
         col.addView(et)
@@ -286,14 +302,15 @@ class MainActivity : Activity() {
             row.addView(sw, LinearLayout.LayoutParams(0, 90, 1f).apply { setMargins(4, 16, 4, 0) })
         }
         col.addView(row)
-        AlertDialog.Builder(this).setTitle(name).setView(col)
+        val dlgB = AlertDialog.Builder(this).setTitle(name).setView(col)
             .setPositiveButton("OK") { _, _ ->
                 try {
                     onPick(Color.parseColor(et.text.toString().trim()) or (0xFF shl 24))
                 } catch (e: Exception) { toast("Invalid hex colour, use e.g. #8E7CF0") }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+        if (onReset != null) dlgB.setNeutralButton("Use Google's colour") { _, _ -> onReset() }
+        dlgB.show()
     }
 
     private fun statusText(): String {
@@ -313,13 +330,50 @@ class MainActivity : Activity() {
             val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             if (previewBg == null) previewBg = Renderer.loadBg(prefs, pw, ph)
             val cache = GCal.loadCache(this)
-            val list = if (cache.isEmpty()) GCal.sample() else cache
+            val list = if (cache.isEmpty()) GCal.sample() else GCal.filterFor(cache, prefs, false)
             Renderer.draw(Canvas(bmp), pw, ph, previewBg, GCal.expand(list, prefs.int("days"), prefs), prefs)
             preview.setImageBitmap(bmp)
         } catch (e: Exception) { }
     }
 
     // ---------- icons ----------
+    private fun calColorsDialog() {
+        toast("Loading calendars...")
+        Thread {
+            try {
+                val cals = GCal.calendarList(GCal.token(this))
+                runOnUiThread { showCalColors(cals) }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Error: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun showCalColors(cals: List<GCalInfo>) {
+        val m = prefs.calColors()
+        val items = cals.map { c ->
+            val v = m[c.id]
+            c.name + "   " + (if (v == null) "Google's colour" else String.format("#%06X", v and 0xFFFFFF))
+        }
+        AlertDialog.Builder(this).setTitle("Colour per calendar (tap one)")
+            .setItems(items.toTypedArray()) { _, i ->
+                val c = cals[i]
+                colorDialog(c.name, m[c.id] ?: c.color, {
+                    m.remove(c.id)
+                    prefs.saveCalColors(m)
+                    schedulePreview()
+                    showCalColors(cals)
+                }) { col ->
+                    m[c.id] = col
+                    prefs.saveCalColors(m)
+                    schedulePreview()
+                    showCalColors(cals)
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun iconLabel(s: String) = if (s.startsWith("o:")) s.substring(2) + " (outline)" else s
 
     private fun pickIcon(title: String, allowClear: Boolean, startOutline: Boolean = false, onPick: (String) -> Unit) {
@@ -487,25 +541,27 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun pickCalendars() {
+    private fun pickCalendars(widget: Boolean) {
         Thread {
             try {
                 val cals = GCal.calendarList(GCal.token(this))
-                runOnUiThread { showCalendarDialog(cals) }
+                runOnUiThread { showCalendarDialog(cals, widget) }
             } catch (e: Exception) {
                 runOnUiThread { toast("Error: ${e.message}") }
             }
         }.start()
     }
 
-    private fun showCalendarDialog(cals: List<GCalInfo>) {
-        val sel = prefs.cals
+    private fun showCalendarDialog(cals: List<GCalInfo>, widget: Boolean) {
+        val sel = if (widget) prefs.wCals else prefs.cals
         val checked = BooleanArray(cals.size) { if (sel.isEmpty()) cals[it].selected else sel.contains(cals[it].id) }
         AlertDialog.Builder(this)
-            .setTitle("Calendars to show")
+            .setTitle(if (widget) "Calendars in the widgets" else "Calendars on the lock screen")
             .setMultiChoiceItems(cals.map { it.name }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("Save") { _, _ ->
-                prefs.cals = cals.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
+                val ids = cals.filterIndexed { i, _ -> checked[i] }.map { it.id }.toSet()
+                if (widget) prefs.wCals = ids else prefs.cals = ids
+                syncNow()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -530,7 +586,7 @@ class MainActivity : Activity() {
                 try { GCal.refresh(this, prefs) } catch (e: Exception) { }
                 val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
                 Renderer.draw(Canvas(bmp), bmp.width, bmp.height, Renderer.loadBg(prefs),
-                    GCal.expand(GCal.loadCache(this), prefs.int("days"), prefs), prefs)
+                    GCal.expand(GCal.filterFor(GCal.loadCache(this), prefs, false), prefs.int("days"), prefs), prefs)
                 WallpaperManager.getInstance(this).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
                 runOnUiThread { toast("Lock screen updated") }
             } catch (e: Exception) {

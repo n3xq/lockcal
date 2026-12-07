@@ -115,11 +115,33 @@ object Renderer {
         return t.substring(0, n.coerceAtLeast(0)) + "…"
     }
 
-    fun drawCover(cv: Canvas, bg: Bitmap, w: Int, h: Int) {
-        val s = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
+    fun drawCover(cv: Canvas, bg: Bitmap, w: Int, h: Int, p: Prefs? = null, prefix: String = "") {
+        val zoom = (p?.int(prefix + "bgZoom") ?: 100) / 100f
+        val px = (p?.int(prefix + "bgX") ?: 50) / 100f
+        val py = (p?.int(prefix + "bgY") ?: 50) / 100f
+        val blur = p?.int(prefix + "bgBlur") ?: 0
+        val s = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat()) * zoom
         val dw = bg.width * s
         val dh = bg.height * s
-        cv.drawBitmap(bg, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG))
+        val left = -(dw - w) * px
+        val top = -(dh - h) * py
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+        if (blur <= 0) {
+            cv.drawBitmap(bg, null, RectF(left, top, left + dw, top + dh), paint)
+            return
+        }
+        val key = System.identityHashCode(bg).toString() + "|" + w + "x" + h + "|" + zoom + "|" + px + "|" + py + "|" + blur
+        val blurred = BgCache.get(key) {
+            val lw = 360
+            val lh = maxOf(1, (lw.toLong() * h / w).toInt())
+            val k = lw / w.toFloat()
+            val small = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888)
+            Canvas(small).drawBitmap(bg, null, RectF(left * k, top * k, (left + dw) * k, (top + dh) * k), paint)
+            val out = Blur.apply(small, maxOf(1, (blur * 0.12f).toInt()))
+            small.recycle()
+            out
+        }
+        cv.drawBitmap(blurred, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), paint)
     }
 
     fun draw(
@@ -131,11 +153,12 @@ object Renderer {
         emptyText: String = "No upcoming events",
         pillOverride: Int = -1,
         textOverride: Int = 0,
-        headOverride: Int = 0
+        headOverride: Int = 0,
+        todayMode: Boolean = false
     ) {
         if (background) {
             cv.drawColor(Color.BLACK)
-            if (bg != null) drawCover(cv, bg, w, h)
+            if (bg != null) drawCover(cv, bg, w, h, p, "")
             cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
         }
 
@@ -149,6 +172,13 @@ object Renderer {
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dSize; typeface = eFace }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         val cdPaint = Paint(head).apply { textSize = dSize * 1.1f; textAlign = Paint.Align.RIGHT; alpha = 170 }
+        val todayHead = Paint(head).apply {
+            textSize = hSize * p.int("todayScale") / 100f
+            if (p.bool("todayBold")) {
+                typeface = Typeface.create(head.typeface, if (p.bool("hItalic")) Typeface.BOLD_ITALIC else Typeface.BOLD)
+            }
+        }
+        val todayBlank = p.int("todayBlank") * d
         val iconPx = p.int("iconSize") * d
         val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = iconPx }
         val circleR = iconPx * 0.9f
@@ -214,24 +244,35 @@ object Renderer {
             }
         }
 
-        if (days.isEmpty()) {
+        if (days.isEmpty() && !todayMode) {
             cv.drawText(emptyText, left, y + hSize, head)
             return
         }
 
-        loop@ for ((date, all) in days) {
+        // In "today mode" the Today section always comes first, even when it has no events.
+        val sections = LinkedHashMap<LocalDate, List<Ev>>()
+        if (todayMode) sections[today] = days[today] ?: emptyList()
+        for ((k, v) in days) if (!(todayMode && k == today)) sections[k] = v
+
+        loop@ for ((date, all) in sections) {
+            val isTodayHead = todayMode && date == today
             val live = if (hideEnded) all.filter { it.allDay || it.endMs > now } else all
             val evs = if (maxDay > 0) live.take(maxDay) else live
-            if (evs.isEmpty()) continue
-            if (maxTotal > 0 && shown >= maxTotal) break
-            val f = evs[0]
-            val fH = if (!f.allDay && f.count == 1 && !compact) tallH else singleH
-            if (y + headBlock + fH > limit) break
+            if (evs.isEmpty() && !isTodayHead) continue
+            if (maxTotal > 0 && shown >= maxTotal && !isTodayHead) break
+            val hp = if (isTodayHead) todayHead else head
+            val hs = hp.textSize
+            val hb = hs * 1.2f + p.int("hGap") * d
+            val fH = if (evs.isEmpty()) todayBlank else {
+                val f = evs[0]
+                if (!f.allDay && f.count == 1 && !compact) tallH else singleH
+            }
+            if (y + hb + fH > limit) break
 
             val diff = ChronoUnit.DAYS.between(today, date)
-            val prefix = if (rel && diff == 0L) "Today · " else if (rel && diff == 1L) "Tomorrow · " else ""
-            cv.drawText(prefix + date.format(dateF), left, y + hSize * 0.95f, head)
-            if (countdown) {
+            val prefix = if (isTodayHead) "Today · " else if (rel && diff == 0L) "Today · " else if (rel && diff == 1L) "Tomorrow · " else ""
+            cv.drawText(prefix + date.format(dateF), left, y + hs * 0.95f, hp)
+            if (countdown && !isTodayHead) {
                 val cdText = when {
                     diff == 0L -> if (rel) "" else "today"
                     diff == 1L -> if (rel) "" else "tomorrow"
@@ -239,9 +280,13 @@ object Renderer {
                     diff < 60 -> "in ${diff / 7} weeks"
                     else -> "in ${diff / 30} months"
                 }
-                if (cdText.isNotEmpty()) cv.drawText(cdText, right - 24 * d, y + hSize * 0.95f, cdPaint)
+                if (cdText.isNotEmpty()) cv.drawText(cdText, right - 24 * d, y + hs * 0.95f, cdPaint)
             }
-            y += headBlock
+            y += hb
+            if (evs.isEmpty()) {
+                y += todayBlank + dayGap
+                continue
+            }
 
             for (e in evs) {
                 if (maxTotal > 0 && shown >= maxTotal) break@loop
@@ -318,6 +363,66 @@ object Renderer {
             }
             y += dayGap
         }
-        if (shown == 0) cv.drawText(emptyText, left, y + hSize, head)
+        if (shown == 0 && !todayMode) cv.drawText(emptyText, left, y + hSize, head)
+    }
+}
+
+/** Keeps the last few blurred backdrops so they are not recomputed on every draw. */
+object BgCache {
+    private val map = LinkedHashMap<String, Bitmap>()
+
+    @Synchronized
+    fun get(key: String, build: () -> Bitmap): Bitmap {
+        val hit = map[key]
+        if (hit != null) return hit
+        val b = build()
+        map[key] = b
+        while (map.size > 4) map.remove(map.keys.first())
+        return b
+    }
+}
+
+/** Fast 3-pass box blur (approximates a Gaussian) for the backdrop blur option. */
+object Blur {
+    fun apply(src: Bitmap, radius: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        val a = IntArray(w * h)
+        src.getPixels(a, 0, w, 0, 0, w, h)
+        val b = IntArray(w * h)
+        repeat(3) {
+            pass(a, b, w, h, radius, true)
+            pass(b, a, w, h, radius, false)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(a, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun pass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        val step = if (horizontal) 1 else w
+        val div = 2 * r + 1
+        for (l in 0 until lines) {
+            val base = if (horizontal) l * w else l
+            var sr = 0
+            var sg = 0
+            var sb = 0
+            for (i in -r..r) {
+                val c = src[base + i.coerceIn(0, len - 1) * step]
+                sr += (c shr 16) and 255
+                sg += (c shr 8) and 255
+                sb += c and 255
+            }
+            for (i in 0 until len) {
+                dst[base + i * step] = (0xFF shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                val add = src[base + (i + r + 1).coerceAtMost(len - 1) * step]
+                val sub = src[base + (i - r).coerceAtLeast(0) * step]
+                sr += ((add shr 16) and 255) - ((sub shr 16) and 255)
+                sg += ((add shr 8) and 255) - ((sub shr 8) and 255)
+                sb += (add and 255) - (sub and 255)
+            }
+        }
     }
 }
