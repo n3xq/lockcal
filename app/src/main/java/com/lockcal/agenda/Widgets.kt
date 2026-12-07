@@ -151,7 +151,7 @@ object WidgetRenderer {
             val today = LocalDate.now()
             val all = GCal.expand(list, p.int("days"), p)
             val days = if (p.bool("dailyMore")) all else all.filterKeys { it == today }
-            Renderer.draw(cv, iw, ih, null, days, p, background = false, topPct = 0, bottomPct = 100, dOverride = d, emptyText = "No events today")
+            Renderer.draw(cv, iw, ih, null, days, p, background = false, topPct = 0, bottomPct = 100, dOverride = d, emptyText = "No events today", pillOverride = p.int("wPillA"))
         }
         cv.restore()
     }
@@ -206,7 +206,7 @@ object WidgetRenderer {
         val timeF = DateTimeFormatter.ofPattern(if (p.bool("h24")) "HH:mm" else "h:mma", Locale.getDefault())
         val nameF = DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
         val maxPer = p.int("wkMax")
-        val pillA = maxOf(p.int("pillA") * 255 / 100, 90)
+        val pillA = p.int("wPillA") * 255 / 100
         val corner = p.int("corner") / 100f
         val whiteText = p.bool("whiteText")
         val bottom = h.toFloat()

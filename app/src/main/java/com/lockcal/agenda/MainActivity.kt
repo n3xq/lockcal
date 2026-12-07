@@ -159,6 +159,7 @@ class MainActivity : Activity() {
         slider("Widget backdrop dimming (%)", "wDim", 0, 90)
         slider("Dark background opacity (%)", "wOpacity", 0, 100)
         slider("Widget corner radius", "wRadius", 0, 40)
+        slider("Widget event box opacity (%)", "wPillA", 0, 100)
         slider("Widget text size (%)", "wText", 50, 250)
         check("Daily widget: continue with upcoming days if there is room", "dailyMore")
         choice("Weekly widget starts on", "wkStart", listOf("Today (rolling 7 days)", "Monday", "Sunday", "Saturday"))

@@ -128,7 +128,8 @@ object Renderer {
         topPct: Int = p.int("top"),
         bottomPct: Int = p.int("bottom"),
         dOverride: Float = 0f,
-        emptyText: String = "No upcoming events"
+        emptyText: String = "No upcoming events",
+        pillOverride: Int = -1
     ) {
         if (background) {
             cv.drawColor(Color.BLACK)
@@ -164,7 +165,7 @@ object Renderer {
         val headBlock = hSize * 1.2f + p.int("hGap") * d
         val singleH = maxOf(p.int("pillH") * d, tSize * 1.75f, circleR * 2 + 10 * d)
         val tallH = maxOf(p.int("tallH") * d, (tSize + dSize) * 1.65f)
-        val pillAlpha = p.int("pillA") * 255 / 100
+        val pillAlpha = (if (pillOverride >= 0) pillOverride else p.int("pillA")) * 255 / 100
         val corner = p.int("corner") / 100f
         val whiteText = p.bool("whiteText")
         val compact = p.bool("compact")
