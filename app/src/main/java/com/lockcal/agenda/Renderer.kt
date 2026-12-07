@@ -9,7 +9,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlin.math.abs
 
 object Fonts {
     val NAMES: List<Pair<String, String>> = listOf(
@@ -18,6 +17,19 @@ object Fonts {
         "casual" to "Casual", "cursive" to "Cursive", "custom" to "My own font file"
     )
     private val cache = HashMap<String, Typeface>()
+    private val OUT = listOf("Light", "Regular", "Medium", "SemiBold", "Bold")
+
+    /** Noto Emoji (monochrome) in the chosen line weight, bundled in assets/fonts. */
+    @Synchronized
+    fun outline(p: Prefs): Typeface {
+        val i = p.int("outW").coerceIn(0, OUT.size - 1)
+        return cache.getOrPut("outline|" + i) {
+            try { Typeface.createFromAsset(p.assets, "fonts/NotoEmoji-" + OUT[i] + ".ttf") } catch (e: Exception) { Typeface.DEFAULT }
+        }
+    }
+
+    /** Forces text (outline) presentation so Android uses the mono font instead of the colour emoji. */
+    fun outlineText(s: String): String = s.replace("\uFE0F", "").replace("\uFE0E", "") + "\uFE0E"
 
     /** who = "h" (date headers) or "e" (events). */
     @Synchronized
@@ -121,6 +133,7 @@ object Renderer {
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = tSize; typeface = eFace }
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dSize; typeface = eFace }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cdPaint = Paint(head).apply { textSize = dSize * 1.1f; textAlign = Paint.Align.RIGHT; alpha = 170 }
         val iconPx = p.int("iconSize") * d
         val emoji = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = iconPx }
         val circleR = iconPx * 0.9f
@@ -146,16 +159,25 @@ object Renderer {
         val rel = p.bool("relLabel")
         val maxDay = p.int("maxDay")
         val maxTotal = p.int("maxTotal")
+        val hideEnded = p.bool("hideEnded")
+        val nowStyle = p.int("nowStyle")
+        val countdown = p.int("countdown") == 1
+        val now = System.currentTimeMillis()
         val today = LocalDate.now()
         var shown = 0
 
         val dark = Color.argb(230, 25, 25, 35)
         val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         // icon strings starting with "o:" are drawn as line-art outlines of the emoji
+        val outPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Fonts.outline(p)
+            textSize = iconPx * 1.05f   // measured: matches the colour emoji's size
+        }
         fun plainIcon(cx: Float, cy: Float, icon: String, tint: Int) {
             if (icon.startsWith("o:") && icon.length > 2) {
-                val ob = Outline.get(icon.substring(2), (iconPx * 1.25f).toInt(), tint)
-                cv.drawBitmap(ob, cx - ob.width / 2f, cy - ob.height / 2f, bmpPaint)
+                outPaint.color = tint
+                cv.drawText(Fonts.outlineText(icon.substring(2)), cx, cy + iconPx * 0.39f, outPaint)
             } else {
                 cv.drawText(icon, cx, cy + iconPx * 0.36f, emoji)
             }
@@ -183,7 +205,8 @@ object Renderer {
         }
 
         loop@ for ((date, all) in days) {
-            val evs = if (maxDay > 0) all.take(maxDay) else all
+            val live = if (hideEnded) all.filter { it.allDay || it.endMs > now } else all
+            val evs = if (maxDay > 0) live.take(maxDay) else live
             if (evs.isEmpty()) continue
             if (maxTotal > 0 && shown >= maxTotal) break
             val f = evs[0]
@@ -193,6 +216,16 @@ object Renderer {
             val diff = ChronoUnit.DAYS.between(today, date)
             val prefix = if (rel && diff == 0L) "Today · " else if (rel && diff == 1L) "Tomorrow · " else ""
             cv.drawText(prefix + date.format(dateF), left, y + hSize * 0.95f, head)
+            if (countdown) {
+                val cdText = when {
+                    diff == 0L -> if (rel) "" else "today"
+                    diff == 1L -> if (rel) "" else "tomorrow"
+                    diff < 14 -> "in $diff days"
+                    diff < 60 -> "in ${diff / 7} weeks"
+                    else -> "in ${diff / 30} months"
+                }
+                if (cdText.isNotEmpty()) cv.drawText(cdText, right - 24 * d, y + hSize * 0.95f, cdPaint)
+            }
             y += headBlock
 
             for (e in evs) {
@@ -202,10 +235,18 @@ object Renderer {
                 if (y + ph > limit) break@loop
 
                 val col = e.color
+                val isNow = !e.allDay && e.startMs <= now && now < e.endMs
                 fill.style = Paint.Style.FILL
-                fill.color = alpha(col, pillAlpha)
+                fill.color = alpha(col, if (isNow && nowStyle == 1) maxOf(pillAlpha, 120) else pillAlpha)
                 val rr = if (tall) 16 * d * corner else (ph / 2) * corner
                 cv.drawRoundRect(RectF(left, y, right, y + ph), rr, rr, fill)
+                if (isNow && nowStyle == 2) {
+                    fill.style = Paint.Style.STROKE
+                    fill.strokeWidth = 2.5f * d
+                    fill.color = col
+                    cv.drawRoundRect(RectF(left + 1.25f * d, y + 1.25f * d, right - 1.25f * d, y + ph - 1.25f * d), rr, rr, fill)
+                    fill.style = Paint.Style.FILL
+                }
                 val tc = if (whiteText) Color.WHITE else lighten(col, 0.45f)
                 title.color = tc
                 small.color = alpha(tc, 190)
@@ -262,70 +303,5 @@ object Renderer {
             }
             y += dayGap
         }
-    }
-}
-
-/** Turns any emoji into dark line art (silhouette + inner edges), cached per emoji/size/colour. */
-object Outline {
-    private val cache = HashMap<String, Bitmap>()
-
-    @Synchronized
-    fun get(emoji: String, px: Int, color: Int): Bitmap =
-        cache.getOrPut("$emoji|$px|$color") { build(emoji, maxOf(px, 8), color) }
-
-    private fun build(emoji: String, n: Int, color: Int): Bitmap {
-        val k = 4                 // work at 4x, then average down
-        val s = n * k
-        val src = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = s * 0.85f; textAlign = Paint.Align.CENTER }
-        val fm = paint.fontMetrics
-        Canvas(src).drawText(emoji, s / 2f, s / 2f - (fm.ascent + fm.descent) / 2f, paint)
-        val pix = IntArray(s * s)
-        src.getPixels(pix, 0, s, 0, 0, s, s)
-        src.recycle()
-
-        val a = FloatArray(s * s)
-        val l = FloatArray(s * s)
-        for (i in pix.indices) {
-            val c = pix[i]
-            a[i] = (c ushr 24).toFloat()
-            l[i] = 0.299f * ((c shr 16) and 255) + 0.587f * ((c shr 8) and 255) + 0.114f * (c and 255)
-        }
-        var m = FloatArray(s * s)
-        for (y in 1 until s - 1) {
-            for (x in 1 until s - 1) {
-                val i = y * s + x
-                val ga = abs(a[i + 1] - a[i - 1]) + abs(a[i + s] - a[i - s])
-                val gl = (abs(l[i + 1] - l[i - 1]) + abs(l[i + s] - l[i - s])) * (a[i] / 255f)
-                val e = maxOf(ga, gl * 0.9f)
-                m[i] = ((e - 40f) * 3f).coerceIn(0f, 255f)
-            }
-        }
-        repeat(2) { // thicken the line (3x3 max filter)
-            val nx = FloatArray(s * s)
-            for (y in 1 until s - 1) {
-                for (x in 1 until s - 1) {
-                    var mx = 0f
-                    for (dy in -1..1) for (dx in -1..1) {
-                        val v = m[(y + dy) * s + x + dx]
-                        if (v > mx) mx = v
-                    }
-                    nx[y * s + x] = mx
-                }
-            }
-            m = nx
-        }
-        val r = Color.red(color)
-        val g = Color.green(color)
-        val b = Color.blue(color)
-        val res = IntArray(n * n)
-        for (y in 0 until n) {
-            for (x in 0 until n) {
-                var sum = 0f
-                for (dy in 0 until k) for (dx in 0 until k) sum += m[(y * k + dy) * s + x * k + dx]
-                res[y * n + x] = Color.argb((sum / (k * k)).toInt(), r, g, b)
-            }
-        }
-        return Bitmap.createBitmap(res, n, n, Bitmap.Config.ARGB_8888)
     }
 }

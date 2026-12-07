@@ -202,7 +202,11 @@ object GCal {
         val purple = Color.rgb(142, 124, 240)
         val grey = Color.rgb(97, 124, 150)
         val orange = Color.rgb(230, 124, 115)
+        val nowMs = System.currentTimeMillis()
+        val teal = Color.rgb(94, 200, 200)
         return listOf(
+            Base("Morning standup", "", teal, false, nowMs - 3 * 3600000L, nowMs - 2 * 3600000L, "s", ""),
+            Base("Design review", "Meeting room 3", purple, false, nowMs - 1800000L, nowMs + 3600000L, "s", ""),
             Base("Japan trip", "", purple, true, utcMs(t.plusDays(2).toString()), utcMs(t.plusDays(5).toString()), "s", ""),
             Base("Christmas Eve", "", grey, true, utcMs(t.plusDays(6).toString()), utcMs(t.plusDays(7).toString()), "s", ""),
             Base("Dinner with Audrey", "", orange, false, ms(t.plusDays(6), 19, 0), ms(t.plusDays(6), 21, 0), "s", ""),

@@ -109,6 +109,11 @@ class MainActivity : Activity() {
             listOf("Colour bar only", "Icon circle (like all-day events)", "Colour bar + icon"))
         slider("Colour bar thickness", "barW", 2, 30)
 
+        section("Smart options")
+        check("Hide events that have already ended today", "hideEnded")
+        choice("Highlight the event happening now", "nowStyle", listOf("Off", "Stronger colour", "Outline"))
+        choice("Countdown labels", "countdown", listOf("Off", "On the date header (today, tomorrow, in 3 days...)"))
+
         section("Text")
         fontChoice("Date header font", "hFont")
         check("Header bold", "hBold")
@@ -134,6 +139,7 @@ class MainActivity : Activity() {
         section("Icons")
         choice("Icons", "iconMode", listOf("Auto: keyword rules, then calendar icon, then event type", "Default symbol only (ignores rules and calendar icons)", "No icons"))
         slider("Icon size", "iconSize", 12, 36)
+        choice("Outline thickness", "outW", listOf("Light", "Regular", "Medium", "Semi-bold", "Bold"))
         btn("Keyword → icon rules") { editRules() }
         btn("Icon per calendar") { calIconsDialog() }
     }
@@ -294,13 +300,14 @@ class MainActivity : Activity() {
             grid.removeAllViews()
             val outline = outlineCb.isChecked
             for (e in EMOJIS) {
-                val cell: android.view.View = if (outline) {
-                    ImageView(this).apply {
-                        setImageBitmap(Outline.get(e, 40, Color.DKGRAY))
-                        scaleType = ImageView.ScaleType.FIT_CENTER
+                val cell = TextView(this).apply {
+                    text = if (outline) Fonts.outlineText(e) else e
+                    textSize = 26f
+                    gravity = Gravity.CENTER
+                    if (outline) {
+                        typeface = Fonts.outline(prefs)
+                        setTextColor(Color.DKGRAY)
                     }
-                } else {
-                    TextView(this).apply { text = e; textSize = 26f; gravity = Gravity.CENTER }
                 }
                 cell.layoutParams = GridLayout.LayoutParams().apply { width = 120; height = 120 }
                 cell.setOnClickListener {
