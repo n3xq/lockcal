@@ -26,7 +26,8 @@ class Prefs(ctx: Context) {
             "pillA" to 24, "corner" to 100, "whiteText" to 0, "h24" to 0, "dateFmt" to 0, "relLabel" to 0,
             "compact" to 0, "tallMarker" to 0, "barW" to 8,
             "hideEnded" to 0, "nowStyle" to 0, "countdown" to 0, "outW" to 2,
-            "wBg" to 1, "wDim" to 25, "wPillA" to 30, "wOpacity" to 55, "wRadius" to 18, "wText" to 100, "dailyMore" to 0, "wkStart" to 1, "wkMax" to 5, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
+            "wBg" to 1, "wDim" to 25, "wPillA" to 30,
+            "wTextMode" to 1, "wTextColor" to -16777216, "wDateMode" to 1, "wDateColor" to -16777216, "wOpacity" to 55, "wRadius" to 18, "wText" to 100, "dailyMore" to 0, "wkStart" to 1, "wkMax" to 5, "hBold" to 0, "hItalic" to 1, "eBold" to 0, "eItalic" to 1,
             "iconMode" to 0, "iconSize" to 18, "syncMin" to 10, "hColor" to -1
         )
         val DEFAULT_RULES: List<Pair<String, String>> = listOf(

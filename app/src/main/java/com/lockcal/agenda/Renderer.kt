@@ -129,7 +129,9 @@ object Renderer {
         bottomPct: Int = p.int("bottom"),
         dOverride: Float = 0f,
         emptyText: String = "No upcoming events",
-        pillOverride: Int = -1
+        pillOverride: Int = -1,
+        textOverride: Int = 0,
+        headOverride: Int = 0
     ) {
         if (background) {
             cv.drawColor(Color.BLACK)
@@ -141,7 +143,7 @@ object Renderer {
         val hSize = p.int("hSize") * d
         val tSize = p.int("tSize") * d
         val dSize = p.int("dSize") * d
-        val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = p.int("hColor"); textSize = hSize; typeface = Fonts.get(p, "h") }
+        val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (headOverride != 0) headOverride else p.int("hColor"); textSize = hSize; typeface = Fonts.get(p, "h") }
         val eFace = Fonts.get(p, "e")
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = tSize; typeface = eFace }
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dSize; typeface = eFace }
@@ -260,7 +262,7 @@ object Renderer {
                     cv.drawRoundRect(RectF(left + 1.25f * d, y + 1.25f * d, right - 1.25f * d, y + ph - 1.25f * d), rr, rr, fill)
                     fill.style = Paint.Style.FILL
                 }
-                val tc = if (whiteText) Color.WHITE else lighten(col, 0.45f)
+                val tc = if (textOverride != 0) textOverride else if (whiteText) Color.WHITE else lighten(col, 0.45f)
                 title.color = tc
                 small.color = alpha(tc, 190)
 

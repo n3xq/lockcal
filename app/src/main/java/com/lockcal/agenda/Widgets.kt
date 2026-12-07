@@ -151,10 +151,16 @@ object WidgetRenderer {
             val today = LocalDate.now()
             val all = GCal.expand(list, p.int("days"), p)
             val days = if (p.bool("dailyMore")) all else all.filterKeys { it == today }
-            Renderer.draw(cv, iw, ih, null, days, p, background = false, topPct = 0, bottomPct = 100, dOverride = d, emptyText = "No events today", pillOverride = p.int("wPillA"))
+            Renderer.draw(cv, iw, ih, null, days, p, background = false, topPct = 0, bottomPct = 100, dOverride = d, emptyText = "No events today", pillOverride = p.int("wPillA"),
+                textOverride = if (p.int("wTextMode") == 1) p.int("wTextColor") else 0,
+                headOverride = if (p.int("wDateMode") == 1) p.int("wDateColor") else 0)
         }
         cv.restore()
     }
+
+    /** Readable text colour on top of the given colour (for the "today" circle). */
+    private fun contrast(c: Int): Int =
+        if (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c) > 150f) Color.rgb(20, 20, 30) else Color.WHITE
 
     private fun wrapTitle(e: Ev, paint: Paint, maxW: Float, timeF: DateTimeFormatter): List<String> {
         val icon = if (e.icon.isNotEmpty() && !e.icon.startsWith("o:")) e.icon + " " else ""
@@ -186,7 +192,7 @@ object WidgetRenderer {
         val now = System.currentTimeMillis()
         val hideEnded = p.bool("hideEnded")
         val nowStyle = p.int("nowStyle")
-        val hColor = p.int("hColor")
+        val hColor = if (p.int("wDateMode") == 1) p.int("wDateColor") else p.int("hColor")
         val hFace = Fonts.get(p, "h")
         val eFace = Fonts.get(p, "e")
         val nameSize = p.int("dSize") * d * 0.95f
@@ -226,7 +232,7 @@ object WidgetRenderer {
                 fill.style = Paint.Style.FILL
                 fill.color = hColor
                 cv.drawCircle(cx, y + numSize * 0.49f, numSize * 0.8f, fill)
-                numPaint.color = Color.argb(255, 20, 20, 30)
+                numPaint.color = contrast(hColor)
             } else {
                 numPaint.color = if (isPast) Renderer.alpha(hColor, 140) else hColor
             }
@@ -259,7 +265,7 @@ object WidgetRenderer {
                 fill.color = Renderer.alpha(e.color, if (isPast) 120 else 255)
                 cv.drawRoundRect(RectF(x0 + 4 * d, y + padIn, x0 + 7 * d, y + ch - padIn), 1.5f * d, 1.5f * d, fill)
 
-                val tc = if (whiteText) Color.WHITE else Renderer.lighten(e.color, 0.45f)
+                val tc = if (p.int("wTextMode") == 1) p.int("wTextColor") else if (whiteText) Color.WHITE else Renderer.lighten(e.color, 0.45f)
                 chipPaint.color = if (isPast) Renderer.alpha(tc, 150) else tc
                 for ((li, line) in lines.withIndex()) {
                     cv.drawText(line, x0 + 12 * d, y + padIn + cs * 0.95f + li * cs * 1.2f, chipPaint)

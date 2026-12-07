@@ -160,6 +160,10 @@ class MainActivity : Activity() {
         slider("Dark background opacity (%)", "wOpacity", 0, 100)
         slider("Widget corner radius", "wRadius", 0, 40)
         slider("Widget event box opacity (%)", "wPillA", 0, 100)
+        choice("Widget event text colour", "wTextMode", listOf("Same as lock screen", "Custom colour"))
+        colorChoice("Widget event text colour (custom)", "wTextColor")
+        choice("Widget date colour", "wDateMode", listOf("Same as lock screen", "Custom colour"))
+        colorChoice("Widget date colour (custom)", "wDateColor")
         slider("Widget text size (%)", "wText", 50, 250)
         check("Daily widget: continue with upcoming days if there is room", "dailyMore")
         choice("Weekly widget starts on", "wkStart", listOf("Today (rolling 7 days)", "Monday", "Sunday", "Saturday"))
@@ -273,7 +277,7 @@ class MainActivity : Activity() {
         val et = EditText(this).apply { setText(String.format("#%06X", cur and 0xFFFFFF)) }
         col.addView(et)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val presets = intArrayOf(0xFFFFFF, 0x8E7CF0, 0x5EC8C8, 0xF28BB0, 0xF4A261, 0xFFD166, 0xB0B7C3, 0x7BD88F)
+        val presets = intArrayOf(0x000000, 0x333333, 0xFFFFFF, 0x8E7CF0, 0x5EC8C8, 0xF28BB0, 0xF4A261, 0xFFD166, 0xB0B7C3, 0x7BD88F)
         for (c in presets) {
             val sw = TextView(this).apply {
                 setBackgroundColor(c or (0xFF shl 24))
