@@ -135,9 +135,9 @@ object WidgetRenderer {
             1 -> cv.drawColor(Color.argb(p.int("wOpacity") * 255 / 100, 18, 18, 28))
             2 -> {
                 cv.drawColor(Color.BLACK)
-                val bg = Renderer.loadBg(p, w, h)
+                val bg = Renderer.loadBg(p, w, h, if (p.widgetBgFile.exists()) p.widgetBgFile else p.bgFile)
                 if (bg != null) Renderer.drawCover(cv, bg, w, h)
-                cv.drawColor(Color.argb(p.int("dim") * 255 / 100, 0, 0, 0))
+                cv.drawColor(Color.argb(p.int("wDim") * 255 / 100, 0, 0, 0))
             }
         }
         val d = density / 2.75f * (p.int("wText") / 100f)

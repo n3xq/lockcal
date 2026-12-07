@@ -66,11 +66,12 @@ object Renderer {
     fun loadBg(
         p: Prefs,
         tw: Int = Resources.getSystem().displayMetrics.widthPixels,
-        th: Int = Resources.getSystem().displayMetrics.heightPixels
+        th: Int = Resources.getSystem().displayMetrics.heightPixels,
+        file: java.io.File = p.bgFile
     ): Bitmap? {
-        if (!p.bgFile.exists()) return null
+        if (!file.exists()) return null
         return try {
-            val path = p.bgFile.path
+            val path = file.path
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, o)
             val rot = try {

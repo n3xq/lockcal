@@ -147,7 +147,16 @@ class MainActivity : Activity() {
         btn("Icon per calendar") { calIconsDialog() }
 
         section("Widgets (add them from your home screen's widget list)")
-        choice("Widget background", "wBg", listOf("Transparent", "Dark (semi-transparent)", "My backdrop image"))
+        choice("Widget background", "wBg",
+            listOf("Transparent", "Dark (semi-transparent)", "Backdrop image (widget's own if set, else wallpaper's)"))
+        btn("Choose widget backdrop from gallery (separate from wallpaper)") {
+            startActivityForResult(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI), 6)
+        }
+        btn("Remove widget backdrop (use the wallpaper image)") {
+            prefs.widgetBgFile.delete(); prefs.bump("wbgver"); schedulePreview()
+            toast("Widgets will use the wallpaper image")
+        }
+        slider("Widget backdrop dimming (%)", "wDim", 0, 90)
         slider("Dark background opacity (%)", "wOpacity", 0, 100)
         slider("Widget corner radius", "wRadius", 0, 40)
         slider("Widget text size (%)", "wText", 50, 250)
@@ -542,22 +551,24 @@ class MainActivity : Activity() {
         val uri = data?.data
         if (res != RESULT_OK || uri == null) return
         if (req == 5) { loadFont(uri); return }
-        if (req != 2) return
+        if (req != 2 && req != 6) return
+        val target = if (req == 6) prefs.widgetBgFile else prefs.bgFile
+        val verKey = if (req == 6) "wbgver" else "bgver"
         Thread {
             try {
                 contentResolver.openInputStream(uri)!!.use { i ->
-                    FileOutputStream(prefs.bgFile).use { o -> i.copyTo(o) }
+                    FileOutputStream(target).use { o -> i.copyTo(o) }
                 }
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(prefs.bgFile.path, o)
+                BitmapFactory.decodeFile(target.path, o)
                 if (o.outWidth <= 0) {
-                    prefs.bgFile.delete()
+                    target.delete()
                     throw Exception("not a readable image")
                 }
-                prefs.bump("bgver")
-                previewBg = null
+                prefs.bump(verKey)
+                if (req == 2) previewBg = null
                 runOnUiThread {
-                    toast("Backdrop saved at original quality (${o.outWidth}x${o.outHeight})")
+                    toast((if (req == 6) "Widget backdrop saved" else "Backdrop saved") + " at original quality (${o.outWidth}x${o.outHeight})")
                     schedulePreview()
                 }
             } catch (e: Exception) {
